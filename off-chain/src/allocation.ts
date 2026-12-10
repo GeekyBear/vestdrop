@@ -27,6 +27,7 @@ import {
   authorizationParts,
   cancelParts,
   claimParts,
+  requiredRemainder,
   type Credential,
   addressToData,
   credentialToData,
@@ -468,6 +469,26 @@ function padded(
   return { ...bundle, lovelace: lovelace > min ? lovelace : min };
 }
 
+/**
+ * The lovelace the continuing stream output of a vesting Claim at
+ * `validFrom` needs (min-ada of the remaining bundle, its datum and address).
+ * `claimParts` defaults to 1.5 ada, too little for a stream holding a token
+ * and no ada: such a Withdraw would be refused (OUTPUT_BELOW_MIN_COIN).
+ */
+export function continuationMinLovelace(
+  address: string,
+  datum: VestingDatum,
+  validFrom: number,
+  coinsPerUtxoSize?: number,
+): bigint {
+  return minLovelaceFor(
+    address,
+    bundleValue(requiredRemainder(datum, validFrom)),
+    vestingDatumToData(datum),
+    coinsPerUtxoSize,
+  );
+}
+
 /** The stream output a claim of `d` creates at `streamAddress`, starting at `startTime`. */
 function streamOutputValue(
   d: AllocationDatum,
@@ -868,7 +889,13 @@ export class RewardAllocationContract {
       throw new Error("Nothing has vested yet: the stream has not started");
     }
     return this.builder.build(
-      claimParts({ vestingUtxo: streamUtxo, datum, validFrom, authorizer: options.authorizer }),
+      claimParts({
+        vestingUtxo: streamUtxo,
+        datum,
+        validFrom,
+        authorizer: options.authorizer,
+        minUtxoLovelace: continuationMinLovelace(streamUtxo.output.address, datum, validFrom),
+      }),
       { payer: this.wallet },
     );
   };
