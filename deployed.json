@@ -1,0 +1,21 @@
+{
+  "network": "preprod",
+  "deployedAt": "2026-12-10T19:54:54.825Z",
+  "referenceLockAddress": "addr_test1wp8v2rexyjaxyppmaezyfz7fkwy059ewpde7l9xr4vhcp9qvrkvl0",
+  "validators": {
+    "reward_allocation": {
+      "hash": "585313fc3d2e331804265449af8bdd6b9e3cd3122a2805e18232bcb1",
+      "address": "addr_test1wpv9xylu85hrxxqyye2yntutm44eu0xnzg4zsp0psgetevglzd3ak",
+      "ref": "1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#0",
+      "parameters": {
+        "vesting_script": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1"
+      }
+    },
+    "linear_vesting": {
+      "hash": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1",
+      "address": "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq",
+      "ref": "1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#1"
+    }
+  },
+  "policyIds": []
+}

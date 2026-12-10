@@ -42,6 +42,13 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Deployment ---
+# Publish the validators as reference scripts on preprod and write deployed.json
+# (needs DEMETER_API_KEY for preprod and a funded MNEMONIC in off-chain/.env.local).
+deploy-preprod:
+    @echo '{{BOLD + CYAN}}▶ off-chain · deploying · preprod{{NORMAL}}'
+    @CARDANO_NETWORK=preprod just -f off-chain/Justfile deploy
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

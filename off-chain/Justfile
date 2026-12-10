@@ -52,5 +52,10 @@ cancel stream_tx: _install
 reclaim fund_tx: _install
     npx tsx src/cli.ts reclaim {{fund_tx}}
 
+# Publish both validators as reference scripts on the network in ../.env and
+# write ../deployed.json (funder wallet pays). Skips if already recorded.
+deploy *flags: _install
+    npx tsx src/cli.ts deploy {{flags}}
+
 clean:
     @rm -rf node_modules dist
