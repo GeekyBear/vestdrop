@@ -5,7 +5,7 @@ external audit is required before any mainnet deployment. This document
 explains what the `reward_allocation` validator enforces, why, and what it
 leaves to off-chain code and to users. The normative rules are in
 [`spec/reward-allocation.md`](spec/reward-allocation.md); the rule names
-(A1–A5, B1–B2) refer to it.
+(A1–A6, B1–B2) refer to it.
 
 `linear_vesting` is the ContractsLibrary reference validator, used unmodified
 (hash `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1`). Its
@@ -31,10 +31,12 @@ The devnet tests check exactly that.
 
 ### The reward always vests (A5)
 
-A claim must create an output at the `linear_vesting` address (no stake
-credential, no reference script) with at least `amount` lovelace and an
-inline datum **equal as Data** to the stream the allocation promises:
-beneficiary, locker = funder, a single ada entry with `total = amount`,
+The reward is a bundle of assets (`reward: List<VestedAsset>`): ada, native
+tokens, or both. A claim must create an output at the `linear_vesting`
+address (no stake credential, no reference script) holding at least `total`
+of every asset of the bundle, with an inline datum **equal as Data** to the
+stream the allocation promises: beneficiary, locker = funder,
+`vesting = reward` (the same bundle, entry by entry),
 `end_time = start_time + vesting_duration`, `recovery_time = end_time +
 recovery_grace`. The validator reads `start_time` from the output and rebuilds
 the whole datum, so no field can be added, dropped, reordered or changed. The
@@ -68,21 +70,48 @@ think it was created for them.
   satisfy both with one stream.
 - **An allocation and a stream continuation.** A vesting `Claim` recreates
   the stream with the same address and datum. If the beneficiary already held
-  a not-yet-started stream with the same datum (same funder, amount, duration,
+  a not-yet-started stream with the same datum (same funder, reward, duration,
   grace and start), they could spend it next to the allocation, recreate it
   once, and let that single output satisfy both `linear_vesting` and A5,
-  taking the allocation's `amount` at once. The last clause of A5 rejects any
+  taking the allocation's reward at once. The last clause of A5 rejects any
   output whose address and datum match an input of the transaction. This is
   conservative: it also rejects a claim that provides a separate output for
   each, which is a legitimate but useless transaction.
+- **One fee output, two payments.** A6 asks for an output at `fee_address`
+  with enough value. Untagged, that output could also count as a payment
+  another script expects at the same address. Its inline datum must be the
+  spent allocation's `OutputReference`, which is unique on the chain, so a
+  fee output pays for one allocation only. Tests reject a fee output tagged
+  with another allocation, tagged by another protocol, without a datum, with
+  a datum hash, split over two outputs, or paid into the stream output.
 
-### Schedules that work (A4)
+### Schedules and bundles that work (A4)
 
-`amount`, `vesting_duration` and `recovery_grace` must be positive, so
+`vesting_duration` and `recovery_grace` must be positive, so
 `start_time < end_time < recovery_time` and the stream can be both withdrawn
-by the beneficiary and recovered by the funder. The inline datum and the
-absence of a stake credential and reference script keep the output spendable
-by `linear_vesting`.
+by the beneficiary and recovered by the funder. The bundle must be non-empty,
+every `total` positive, and strictly ascending by `(policy, name)`, ada
+first: this is ContractsLibrary's own `bundle_well_formed`, so the stream's
+bundle is one `linear_vesting` accepts (no asset listed twice, no zero
+entry). The inline datum and the absence of a stake credential and reference
+script keep the output spendable by `linear_vesting`.
+
+### The protocol fee is paid on every claim (A6)
+
+For each reward asset, `fee = floor(total * fee_bps / 10_000)`. If any fee is
+positive, the claim must include one output at `fee_address` (full address,
+stake credential included) holding every fee, tagged as above. `fee_address`
+and `fee_bps` (25) are parameters of the script, so they are part of its hash
+and address: nobody can claim with a different rate or recipient against this
+deployment. Reclaim pays no fee, and neither do the stream's later vesting
+Claims and Cancel, so the fee is charged once, on success only.
+
+The fee is a property of this deployment, not a protection of anyone: a
+missing fee output would harm neither funder nor beneficiary. The validator
+is open source; anyone can deploy it with another `fee_address` or
+`fee_bps = 0`. That is a different script address, and funders choose which
+one they lock at. Allocations at this deployment cannot be claimed without
+the fee.
 
 ### Composability
 
@@ -100,14 +129,15 @@ that is not a `VestingDatum` is ignored, not a failure.
 After the deadline only the funder has a claim on an allocation, and the
 funder authorizes the Reclaim. Constraining where the funds go would add cost
 and protect no one. This also keeps Reclaim linear in the number of
-allocations (up to 100 per transaction).
+allocations (up to 100 ada or 60 ada + token allocations per transaction).
 
 ### Fund is not validated on-chain
 
 Creating a UTxO runs no script. The off-chain builder
-(`RewardAllocationContract.fund`) uses an inline datum, positive parameters, a
-future deadline and exactly `amount` lovelace, and refuses script authorizers
-whose reward account is not registered. Anyone else can still put anything at
+(`RewardAllocationContract.fund`) uses an inline datum, a well-formed bundle,
+positive parameters and a future deadline, and locks exactly the reward, the
+fee and a min-ada deposit (below); it refuses script authorizers whose reward
+account is not registered. Anyone else can still put anything at
 the allocation address:
 
 - **Fake allocations.** A UTxO with any `campaign_id` and `funder` can only
@@ -115,23 +145,43 @@ the allocation address:
   campaign. The frontend lists every allocation with a link to its funding
   transaction; a campaign must be identified by that transaction (or the
   funder's signature on it), never by `campaign_id` alone.
-- **Over-funded allocations.** Lovelace above `amount` is not protected by
-  the stream; the beneficiary can take it as change when claiming.
-- **Under-funded allocations.** If the allocation holds less than `amount`,
-  the beneficiary has to add the difference to claim, or the funder reclaims
-  it after the deadline. The builder locks at least the min-ada of the future
-  stream output.
+- **Over-funded allocations.** Value above the reward and fee is not
+  protected by any rule; the beneficiary can take it as change when claiming.
+- **Under-funded allocations.** If the allocation holds less than the reward
+  and fee, the beneficiary has to add the difference to claim, or the funder
+  reclaims it after the deadline.
 - **Datum by hash.** Accepted: no rule depends on the allocation's datum
   being inline, so a datum hash does not lock funds for good (the preimage
   must be supplied at spend time). A UTxO without a datum is unspendable, as
   for any Plutus V3 script that expects one.
 
+### Min-ada is not checked on-chain: the deposit
+
+Every output needs min-ada, which depends on its size. The validator does not
+compute it. Instead the funder locks a lovelace **deposit** in each
+allocation, computed off-chain with Mesh's `getOutputMinLovelace` for the
+future stream and fee outputs. On Claim the builder pads both outputs to
+their min-ada from it, and the rest goes to the beneficiary as change (an
+over-funded allocation, by design). Consequences:
+
+- The deposit is unprotected value, like any over-funding. It is small (a few
+  ada) and goes to the beneficiary, or back to the funder on Reclaim.
+- The fee output always holds at least min-ada (~1.2 ada, more with a
+  token), so on a small ada reward the deposit, not 0.25 %, is the real cost
+  of a claim. It comes from the funder, not from the reward.
+- For a token-only reward, the stream's lovelace is not in the bundle, so the
+  schedule does not protect it: the beneficiary can withdraw it at once,
+  within what the continuation's min-ada leaves. The off-chain Withdraw pads
+  the continuation to its exact min-ada (`continuationMinLovelace`).
+
 ### Smuggled tokens
 
-Neither the allocation nor the stream checks for extra native tokens.
-ContractsLibrary vesting protects only the assets listed in its datum, so
-tokens added to a stream are not schedule-protected. The protocol pays out
-lovelace only.
+Neither the allocation nor the stream checks for assets outside the reward
+bundle. ContractsLibrary vesting protects only the assets listed in its
+datum, so a token added to an allocation or a stream that is not in `reward`
+is not schedule-protected: the beneficiary can take it at claim or withdraw
+time. A funder rewarding a token must list it in the bundle (the builder
+does); anything else sent along is a gift.
 
 ## Trust assumptions
 
@@ -144,13 +194,20 @@ lovelace only.
   authorize (a script funder could then neither Reclaim nor Recover).
 - **Third-party validators sharing the stream output.** A5 excludes only the
   `linear_vesting` continuation case. Another validator that also accepts
-  "some output at the vesting address with datum X and at least `amount`"
+  "some output at the vesting address with datum X and at least the reward"
   without tagging it could be satisfied by the same output as a claim. Such a
   validator must not share a transaction with a claim whose promised stream
   equals its own requirement.
 - **Funder exposure is bounded.** Funds locked by a claim are recoverable by
   the funder at the latest at `claim_deadline + vesting_duration +
   recovery_grace`, because `s <= claim_deadline`.
+- **Third-party validators sharing the fee output.** A validator that pays
+  `fee_address` and accepts any datum could count the same output as its own
+  payment. That is its flaw, and it costs only the protocol's revenue, never
+  a user's funds.
+- **Fee address.** The treasury key behind `fee_address` receives fees only;
+  it has no power over allocations or streams. Losing it loses past fees,
+  nothing else.
 - **Lost credentials.** An unclaimed allocation returns to the funder after
   `claim_deadline`; a stream is recovered by the funder after its
   `recovery_time`.
@@ -164,26 +221,35 @@ lovelace only.
   block, never `Date.now()`, and on public networks subtracts a 30 s margin
   (`PUBLIC_NETWORK_LAG_MS`). This affects liveness, not safety: a refused
   transaction moves no funds.
-- **API keys.** The Demeter key lives in gitignored `.env.local` files. The
-  frontend never ships it to the browser: its dev and preview servers proxy
-  `/blockfrost` to Demeter.
-- **Test wallets.** The mnemonics used on preprod are throwaway test wallets
-  in gitignored files. Never put a mainnet seed phrase in `.env.local`.
+- **API keys.** The provider key (`BLOCKFROST_PROJECT_ID` or
+  `DEMETER_API_KEY`) lives in gitignored `.env.local` files and, for the
+  hosted dApp, in Vercel environment variables. The frontend never ships it
+  to the browser: the Vite dev and preview servers and the Vercel function
+  `frontend/api/blockfrost.ts` proxy `/blockfrost` to the provider.
+- **Test wallets.** The mnemonics used on preprod (funder, beneficiary and
+  the treasury behind `fee_address`) are throwaway test wallets in gitignored
+  files. Never put a mainnet seed phrase in `.env.local`.
 
 ## Testing
 
-`on-chain/validators/reward_allocation.test.ak` has 62 tests: at least one
-must-reject case per rule (A1–A5, B1–B2) including the double-satisfaction
-attacks above, accept cases for key and script authorizers and for
-composed transactions, property tests over amounts, times and bounds, and a
-CBOR vector shared with the off-chain tests so both sides encode the datums
-identically. The devnet tests run every transaction against the real
-validators on a Yaci DevKit chain, including a claim by the wrong key refused
-by the node. `just test` runs all of them.
+`on-chain/validators/reward_allocation.test.ak` has 96 tests: at least one
+must-reject case per rule (A1–A6, B1–B2) including the double-satisfaction
+attacks above, accept cases for key and script authorizers, token-only and
+ada + token bundles, `fee_bps = 0` and fees that round to zero, and composed
+transactions; property tests over amounts, fees, times and bounds; and CBOR
+vectors shared with the off-chain tests so both sides encode the datums and
+the fee tag identically. The devnet tests run every transaction against the
+real validators on a Yaci DevKit chain, including a claim by the wrong key
+refused by the node, a claim without the fee output refused by the script,
+and a token campaign whose fee is paid in both assets. `just test` runs all
+of them.
 
 ## Review status
 
 - Internal security review of `reward_allocation` (2026-12-10): findings fixed
   and documented in the spec (stake-credential bypass of A2, continuation
   double satisfaction, hashed datums, script authorizers).
+- Token bundles and the on-chain fee (A4–A6, 2026-12-10): designed against
+  the threat model in the spec; fee double satisfaction is closed by the
+  `OutputReference` tag, each case covered by a must-reject test.
 - External audit: **pending**. Required before mainnet.
