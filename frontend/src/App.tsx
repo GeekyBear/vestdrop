@@ -19,15 +19,16 @@ import {
   allocationPhase,
   decodeAllocations,
   decodeStreams,
-  formatAda,
-  hexToUtf8,
   formatReward,
+  formatValue,
+  hexToUtf8,
+  isEmpty,
   isUnderfunded,
-  lovelaceOf,
   refOf,
   relative,
   type Stream,
   streamProgress,
+  valueOf,
   walletView,
 } from "./model";
 
@@ -312,7 +313,7 @@ export function App() {
                             <td>{hexToUtf8(a.datum.campaignId) || <span className="muted">—</span>}</td>
                             <td className="num">
                               {formatReward(a.datum.reward)}
-                              {isUnderfunded(a) && <span className="warn" title={`Holds less than its reward (${formatAda(lovelaceOf(a.utxo))} ₳): you pay the difference`}> !</span>}
+                              {isUnderfunded(a) && <span className="warn" title={`Holds less than its reward (${formatValue(valueOf(a.utxo))}): you pay the difference`}> !</span>}
                             </td>
                             <td>{fmtDur(a.datum.vestingDuration)}</td>
                             <td>
@@ -356,14 +357,14 @@ export function App() {
                       <StreamCard key={refOf(s.utxo)} stream={s} now={now}>
                         {(p) => (
                           <button
-                            disabled={locked || p.claimable === 0n || settled <= s.datum.startTime}
+                            disabled={locked || isEmpty(p.claimable) || settled <= s.datum.startTime}
                             onClick={() =>
                               run(refOf(s.utxo), "Withdraw vested", () => session.contract.claimStream(s.utxo, { lagMs: LOWER_BOUND_LAG_MS }))
                             }
                           >
                             {busy === refOf(s.utxo)
                               ? "Signing…"
-                              : `Withdraw ~${formatAda(p.claimable)} ₳`}
+                              : `Withdraw ~${formatValue(p.claimable)}`}
                           </button>
                         )}
                       </StreamCard>
@@ -456,7 +457,7 @@ export function App() {
                                 run(refOf(s.utxo), "Cancel stream", () => session.contract.cancelStream(s.utxo, { lagMs: LOWER_BOUND_LAG_MS }))
                               }
                             >
-                              {busy === refOf(s.utxo) ? "Signing…" : `Recover ${formatAda(p.locked)} ₳`}
+                              {busy === refOf(s.utxo) ? "Signing…" : `Recover ${formatValue(p.held)}`}
                             </button>
                           ) : (
                             <span className="muted small">
@@ -515,23 +516,29 @@ function StreamCard(props: {
   const { stream: s, now } = props;
   const p = streamProgress(s, now);
   const started = now >= s.datum.startTime;
+  // The bar follows the bundle's first asset; every asset vests on the same schedule.
+  const lead = p.assets[0];
   return (
     <div className="stream">
       <div className="stream-head">
-        <span className="amount">{formatAda(p.total)} ₳</span>
+        <span className="amount">{formatReward(s.datum.vesting)}</span>
         <span className="muted small">
           {started ? `${Math.floor(p.fraction * 100)}% vested` : `starts ${relative(s.datum.startTime, now)}`}
         </span>
       </div>
       <div className="bar" aria-label="vested">
-        <div className="withdrawn" style={{ width: pct(p.withdrawn, p.total) }} />
-        <div className="vested" style={{ width: pct(p.vested - p.withdrawn, p.total) }} />
+        {lead && (
+          <>
+            <div className="withdrawn" style={{ width: pct(lead.withdrawn, lead.asset.total) }} />
+            <div className="vested" style={{ width: pct(lead.vested - lead.withdrawn, lead.asset.total) }} />
+          </>
+        )}
       </div>
       <dl>
         <dt>Withdrawn</dt>
-        <dd>{formatAda(p.withdrawn)} ₳</dd>
+        <dd>{formatValue(p.withdrawn)}</dd>
         <dt>Still locked</dt>
-        <dd>{formatAda(p.locked)} ₳</dd>
+        <dd>{formatValue(p.held)}</dd>
         <dt>Vests from</dt>
         <dd>{when(s.datum.startTime)}</dd>
         <dt>Fully vested</dt>

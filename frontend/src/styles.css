@@ -114,5 +114,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .duration { display: flex; gap: 6px; }
 .duration input { width: 90px; }
 .duration select { flex: 1; }
+.summary { max-width: 520px; font-size: 0.9rem; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.summary dd { white-space: normal; }
 
 footer { margin-top: 40px; color: var(--muted); font-size: 0.8rem; text-align: center; }

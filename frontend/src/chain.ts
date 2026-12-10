@@ -1,7 +1,7 @@
 // Browser wiring: CIP-30 wallet discovery, the provider (through the
 // /blockfrost proxy of vite.config.ts) and the RewardAllocationContract.
 
-import { Address } from "@meshsdk/core-cst";
+import { Address, deserializeValue, fromValue } from "@meshsdk/core-cst";
 import { BlockfrostProvider, type UTxO } from "@meshsdk/core";
 import {
   type Credential,
@@ -35,6 +35,7 @@ export interface Cip30Api {
   getNetworkId(): Promise<number>;
   getChangeAddress(): Promise<string>;
   getUtxos(): Promise<string[] | null | undefined>;
+  getBalance(): Promise<string>;
   signTx(tx: string, partialSign?: boolean): Promise<string>;
   submitTx?(tx: string): Promise<string>;
   getCollateral?(params: { amount: string }): Promise<string[] | null | undefined>;
@@ -93,6 +94,11 @@ export async function connect(wallet: InstalledWallet): Promise<Session> {
   const provider = new BlockfrostProvider("/blockfrost");
   const contract = new RewardAllocationContract({ provider, network: NETWORK, wallet: api });
   return { walletName: wallet.name, api, address, credential, contract, provider };
+}
+
+/** The wallet's balance (CIP-30 `getBalance`, a CBOR Value) as Mesh assets. */
+export async function walletBalance(s: Session): Promise<{ unit: string; quantity: string }[]> {
+  return fromValue(deserializeValue(await s.api.getBalance()));
 }
 
 /** Every UTxO at the allocation and the (shared) stream address. */
