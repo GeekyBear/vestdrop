@@ -103,18 +103,21 @@ withdrawn in three steps, the other two reclaimed together); a
 ### Frontend on preprod
 
 ```bash
-cp frontend/.env.example frontend/.env.local   # set DEMETER_API_KEY (a preprod key from https://demeter.run)
-just -f frontend/Justfile dev                  # http://localhost:5173
+cp frontend/.env.example frontend/.env.local   # set BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (preprod)
+just frontend                                  # http://localhost:5173
 ```
 
 Connect a CIP-30 wallet (Lace, Eternl, …) switched to preprod. The Vite
-server proxies `/blockfrost` to Demeter, so the key never reaches the
+server proxies `/blockfrost` to the provider: a
+[blockfrost.io](https://blockfrost.io) preprod project id
+(`BLOCKFROST_PROJECT_ID`) or a [Demeter](https://demeter.run) preprod key
+(`DEMETER_API_KEY`). The key never reaches the
 browser. Details in [`frontend/README.md`](frontend/README.md).
 
 ### CLI on preprod
 
 ```bash
-cp off-chain/.env.example off-chain/.env.local   # DEMETER_API_KEY (preprod) and MNEMONIC (a test wallet)
+cp off-chain/.env.example off-chain/.env.local   # BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (preprod), and MNEMONIC (a test wallet)
 
 just -f off-chain/Justfile fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]
 MNEMONIC="<beneficiary words>" just -f off-chain/Justfile claim <fund-tx>
@@ -125,15 +128,15 @@ just -f off-chain/Justfile cancel <stream-tx>    # funder, after the stream's re
 
 With a local devnet running (`just -f devnet/Justfile dev`, which writes
 `INDEXER_URL` into `.env`), the same commands go to the devnet instead and
-need no Demeter key.
+need no provider key.
 
 ### Configuration
 
 | File | Committed | Holds |
 |---|---|---|
 | `.env` | yes | `CARDANO_NETWORK` (`preprod`) and the local connection keys (`INDEXER_URL`, …), blank unless a devnet is running. Never edited by hand except for the network. |
-| `off-chain/.env.local` | no (template: `off-chain/.env.example`) | `DEMETER_API_KEY` for the network, `MNEMONIC` of the signing wallet. |
-| `frontend/.env.local` | no (template: `frontend/.env.example`) | `DEMETER_API_KEY`, used only by the Vite proxy. |
+| `off-chain/.env.local` | no (template: `off-chain/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` for the network, `MNEMONIC` of the signing wallet. |
+| `frontend/.env.local` | no (template: `frontend/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY`, used only by the Vite proxy. |
 
 ## Deployment (preprod)
 
@@ -168,8 +171,9 @@ Every transaction type, run on preprod against the deployed hashes:
 ## Network
 
 `CARDANO_NETWORK` in [`.env`](.env) is the only network setting (`preview`,
-`preprod` or `mainnet`); this project targets **preprod**. Demeter keys are
-per network, so `DEMETER_API_KEY` and the wallet's funds must match it. When
+`preprod` or `mainnet`); this project targets **preprod**. Provider keys are
+per network, so `BLOCKFROST_PROJECT_ID` / `DEMETER_API_KEY` and the wallet's
+funds must match it. When
 `INDEXER_URL` is set (a local devnet), the devnet wins.
 
 ## Known limits

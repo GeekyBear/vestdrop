@@ -37,6 +37,12 @@ test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · Vite{{NORMAL}}'
     @just -f frontend/Justfile test
 
+# Run the dApp against preprod on http://localhost:5173 (needs a provider key
+# in frontend/.env.local, see frontend/.env.example). Shortcut for
+# `just -f frontend/Justfile dev`; not an aggregate.
+frontend:
+    @just -f frontend/Justfile dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
