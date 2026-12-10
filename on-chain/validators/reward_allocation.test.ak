@@ -1,21 +1,23 @@
 //// Tests for `reward_allocation` against `spec/reward-allocation.md`.
-//// Each rule (A1–A5, B1–B2) has a must-reject case (`fail` test) next to the
+//// Each rule (A1–A6, B1–B2) has a must-reject case (`fail` test) next to the
 //// happy paths. Times are POSIX ms.
 
 use aiken/builtin
 use aiken/cbor
+use aiken/collection/list
 use aiken/fuzz
 use aiken/interval
 use cardano/address.{
   Address, Credential, Inline, Script, VerificationKey, from_script,
+  from_verification_key,
 }
-use cardano/assets.{add, from_lovelace}
+use cardano/assets.{Assets, add, from_lovelace}
 use cardano/transaction.{
   DatumHash, InlineDatum, Input, NoDatum, Output, OutputReference, Transaction,
   find_input, placeholder,
 }
 use contracts_library/vesting/types.{VestedAsset, VestingDatum}
-use reward_allocation.{AllocationDatum, Claim, Reclaim}
+use reward_allocation.{AllocationDatum, Claim, Reclaim, fee_of}
 
 // --------------------------------------------------------------- fixtures --
 
@@ -31,6 +33,17 @@ const beneficiary_vkh =
 const dao_hash = #"d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
 
 const stake_vkh = #"50505050505050505050505050505050505050505050505050505050"
+
+const treasury_vkh = #"e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+
+const token_policy = #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+const token_name = "REWARD"
+
+const token_total = 1_000_000
+
+/// 0.25 %: the fee of `amount` is 25_000 lovelace, of `token_total` 2_500.
+const fee_bps = 25
 
 const amount = 10_000_000
 
@@ -52,12 +65,52 @@ fn beneficiary() -> Credential {
   VerificationKey(beneficiary_vkh)
 }
 
+fn fee_address() -> Address {
+  from_verification_key(treasury_vkh)
+}
+
+fn ada(total: Int) -> VestedAsset {
+  VestedAsset { policy: "", name: "", total }
+}
+
+fn token(total: Int) -> VestedAsset {
+  VestedAsset { policy: token_policy, name: token_name, total }
+}
+
+/// The value holding exactly a bundle.
+fn bundle_value(bundle: List<VestedAsset>) -> Assets {
+  list.foldl(
+    bundle,
+    assets.zero,
+    fn(a, acc) { add(acc, a.policy, a.name, a.total) },
+  )
+}
+
+/// The fee owed on each asset of `d`'s reward at `bps`, zero fees dropped.
+fn fees(d: AllocationDatum, bps: Int) -> List<VestedAsset> {
+  list.filter_map(
+    d.reward,
+    fn(a) {
+      let fee = fee_of(a.total, bps)
+      if fee > 0 {
+        Some(VestedAsset { ..a, total: fee })
+      } else {
+        None
+      }
+    },
+  )
+}
+
 fn allocation() -> AllocationDatum {
+  with_reward([ada(amount)])
+}
+
+fn with_reward(reward: List<VestedAsset>) -> AllocationDatum {
   AllocationDatum {
     campaign_id: "campaign-1",
     funder: funder(),
     beneficiary: beneficiary(),
-    amount,
+    reward,
     vesting_duration: duration,
     recovery_grace: grace,
     claim_deadline: deadline,
@@ -84,7 +137,7 @@ fn allocation_input_at(
     output_reference: ref(index),
     output: Output {
       address,
-      value: from_lovelace(d.amount),
+      value: bundle_value(d.reward),
       datum: InlineDatum(d),
       reference_script: None,
     },
@@ -104,29 +157,51 @@ fn stream_datum(d: AllocationDatum, s: Int) -> VestingDatum {
   VestingDatum {
     beneficiary: d.beneficiary,
     locker: d.funder,
-    vesting: [VestedAsset { policy: "", name: "", total: d.amount }],
+    vesting: d.reward,
     start_time: s,
     end_time: s + d.vesting_duration,
     recovery_time: s + d.vesting_duration + d.recovery_grace,
   }
 }
 
-fn stream_output_with(datum: Data, lovelace: Int) -> Output {
+fn stream_output_valued(datum: Data, value: Assets) -> Output {
   Output {
     address: stream_address(),
-    value: from_lovelace(lovelace),
+    value,
     datum: InlineDatum(datum),
     reference_script: None,
   }
 }
 
-fn stream_output(d: AllocationDatum, s: Int) -> Output {
-  stream_output_with(stream_datum(d, s), d.amount)
+fn stream_output_with(datum: Data, lovelace: Int) -> Output {
+  stream_output_valued(datum, from_lovelace(lovelace))
 }
 
-/// A valid claim of `d`: one allocation input, its stream starting at `hi`,
-/// signed by a key beneficiary, valid in [lo, hi].
-fn claim_tx(d: AllocationDatum, outputs: List<Output>) -> Transaction {
+fn stream_output(d: AllocationDatum, s: Int) -> Output {
+  stream_output_valued(stream_datum(d, s), bundle_value(d.reward))
+}
+
+/// A fee output at the fee address, tagged with `tag`.
+fn fee_output_with(tag: Data, value: Assets) -> Output {
+  Output {
+    address: fee_address(),
+    value,
+    datum: InlineDatum(tag),
+    reference_script: None,
+  }
+}
+
+/// The exact fee `d` owes at `fee_bps`, tagged with the allocation's ref.
+fn fee_output(d: AllocationDatum) -> Output {
+  fee_output_with(own_ref(), bundle_value(fees(d, fee_bps)))
+}
+
+/// A claim of `d` with the given outputs only (no fee output added): one
+/// allocation input, signed by a key beneficiary, valid in [lo, hi].
+fn claim_tx_without_fee(
+  d: AllocationDatum,
+  outputs: List<Output>,
+) -> Transaction {
   Transaction {
     ..placeholder,
     inputs: [allocation_input(0, d)],
@@ -136,6 +211,11 @@ fn claim_tx(d: AllocationDatum, outputs: List<Output>) -> Transaction {
   }
 }
 
+/// As `claim_tx_without_fee`, plus the exact fee output, listed last.
+fn claim_tx(d: AllocationDatum, outputs: List<Output>) -> Transaction {
+  claim_tx_without_fee(d, list.concat(outputs, [fee_output(d)]))
+}
+
 fn ok_claim_tx() -> Transaction {
   claim_tx(allocation(), [stream_output(allocation(), hi)])
 }
@@ -143,8 +223,14 @@ fn ok_claim_tx() -> Transaction {
 /// Runs the handler as the ledger would: the datum argument is the spent
 /// input's inline datum, or `None` if it has none or it does not decode.
 fn run(redeemer, tx: Transaction) -> Bool {
+  run_with_bps(fee_bps, redeemer, tx)
+}
+
+fn run_with_bps(bps: Int, redeemer, tx: Transaction) -> Bool {
   reward_allocation.reward_allocation.spend(
     vesting_hash,
+    fee_address(),
+    bps,
     own_datum(tx),
     redeemer,
     own_ref(),
@@ -245,7 +331,7 @@ test claim_two_allocations_two_streams() fail {
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), allocation_input(1, d)],
-    outputs: [stream_output(d, hi), stream_output(d, hi)],
+    outputs: [stream_output(d, hi), stream_output(d, hi), fee_output(d)],
   }
   run(Claim, tx)
 }
@@ -299,7 +385,7 @@ test claim_after_deadline() fail {
 // ------------------------------------------------------------- claim: A4 --
 
 test claim_zero_amount() fail {
-  let d = AllocationDatum { ..allocation(), amount: 0 }
+  let d = with_reward([ada(0)])
   run(Claim, claim_tx(d, [stream_output(d, hi)]))
 }
 
@@ -402,10 +488,7 @@ test claim_stream_locker_changed() fail {
 
 test claim_stream_total_below_amount() fail {
   let d = allocation()
-  let v = VestingDatum {
-    ..stream_datum(d, hi),
-    vesting: [VestedAsset { policy: "", name: "", total: amount - 1 }],
-  }
+  let v = VestingDatum { ..stream_datum(d, hi), vesting: [ada(amount - 1)] }
   run(Claim, claim_tx(d, [stream_output_with(v, amount)]))
 }
 
@@ -414,7 +497,7 @@ test claim_stream_extra_vested_asset() fail {
   let v = VestingDatum {
     ..stream_datum(d, hi),
     vesting: [
-      VestedAsset { policy: "", name: "", total: amount },
+      ada(amount),
       VestedAsset { policy: own_hash, name: "x", total: 0 },
     ],
   }
@@ -476,7 +559,7 @@ test claim_output_reused_as_vesting_continuation() fail {
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), existing],
-    outputs: [stream_output(d, hi)],
+    outputs: [stream_output(d, hi), fee_output(d)],
   }
   run(Claim, tx)
 }
@@ -493,7 +576,7 @@ test claim_second_identical_stream_next_to_spent_one() fail {
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), existing],
-    outputs: [stream_output(d, hi), stream_output(d, hi)],
+    outputs: [stream_output(d, hi), stream_output(d, hi), fee_output(d)],
   }
   run(Claim, tx)
 }
@@ -522,7 +605,7 @@ test claim_ok_alongside_vesting_claim() {
   // The same tx also spends an existing stream (as a vesting Claim would)
   // and recreates its continuation.
   let d = allocation()
-  let existing = stream_datum(AllocationDatum { ..d, amount: 3_000_000 }, 0)
+  let existing = stream_datum(with_reward([ada(3_000_000)]), 0)
   let existing_input = Input {
     output_reference: ref(7),
     output: stream_output_with(existing, 3_000_000),
@@ -530,9 +613,226 @@ test claim_ok_alongside_vesting_claim() {
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), existing_input],
-    outputs: [stream_output_with(existing, 1_000_000), stream_output(d, hi)],
+    outputs: [
+      stream_output_with(existing, 1_000_000),
+      stream_output(d, hi),
+      fee_output(d),
+    ],
   }
   run(Claim, tx)
+}
+
+// ---------------------------------------------------- claim: token rewards --
+
+fn ada_and_token() -> AllocationDatum {
+  with_reward([ada(amount), token(token_total)])
+}
+
+test claim_ok_token_only_reward() {
+  // The stream also carries min-ada, which the bundle does not list.
+  let d = with_reward([token(token_total)])
+  let o = stream_output_valued(
+    stream_datum(d, hi),
+    bundle_value(d.reward) |> add("", "", 2_000_000),
+  )
+  run(Claim, claim_tx(d, [o]))
+}
+
+test claim_ok_ada_and_token_reward() {
+  let d = ada_and_token()
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+test claim_stream_short_of_token() fail {
+  let d = ada_and_token()
+  let o = stream_output_valued(
+    stream_datum(d, hi),
+    bundle_value([ada(amount), token(token_total - 1)]),
+  )
+  run(Claim, claim_tx(d, [o]))
+}
+
+test claim_stream_without_token() fail {
+  let d = ada_and_token()
+  run(Claim, claim_tx(d, [stream_output_with(stream_datum(d, hi), amount)]))
+}
+
+test claim_stream_lists_ada_only() fail {
+  // The stream's bundle must be the whole reward, not a part of it.
+  let d = ada_and_token()
+  let v = VestingDatum { ..stream_datum(d, hi), vesting: [ada(amount)] }
+  run(Claim, claim_tx(d, [stream_output_valued(v, bundle_value(d.reward))]))
+}
+
+// ------------------------------------------------------ claim: A4 bundle --
+
+test claim_empty_reward() fail {
+  let d = with_reward([])
+  run(Claim, claim_tx(d, [stream_output_with(stream_datum(d, hi), amount)]))
+}
+
+test claim_unsorted_reward() fail {
+  let d = with_reward([token(token_total), ada(amount)])
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+test claim_duplicate_reward_asset() fail {
+  // Listed twice, each entry would be checked on its own and the stream
+  // would protect only one copy.
+  let d = with_reward([token(token_total), token(token_total)])
+  let o = stream_output_valued(
+    stream_datum(d, hi),
+    bundle_value([token(token_total)]),
+  )
+  run(Claim, claim_tx(d, [o]))
+}
+
+test claim_zero_total_next_to_positive() fail {
+  let d = with_reward([ada(amount), token(0)])
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+test claim_negative_total() fail {
+  let d = with_reward([ada(amount), token(-1)])
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+// ------------------------------------------------------- claim: A6 (fee) --
+
+test claim_ok_fee_on_every_asset() {
+  let d = ada_and_token()
+  expect fees(d, fee_bps) == [ada(25_000), token(2_500)]
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+test claim_ok_fee_listed_first() {
+  let d = allocation()
+  run(Claim, claim_tx_without_fee(d, [fee_output(d), stream_output(d, hi)]))
+}
+
+test claim_ok_overpaid_fee() {
+  let d = ada_and_token()
+  let o = fee_output_with(
+    own_ref(),
+    bundle_value(fees(d, fee_bps)) |> add("", "", 1_000_000),
+  )
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_ok_zero_bps_without_fee_output() {
+  let d = ada_and_token()
+  run_with_bps(0, Claim, claim_tx_without_fee(d, [stream_output(d, hi)]))
+}
+
+test claim_ok_fee_rounding_to_zero_without_fee_output() {
+  // 25 bps of 399 is 0.9975: floored to 0, so no fee is owed.
+  let d = with_reward([ada(399), token(399)])
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi)]))
+}
+
+test claim_ok_fee_only_on_asset_that_does_not_round_to_zero() {
+  // The token's fee rounds to 0: the fee output needs ada only.
+  let d = with_reward([ada(amount), token(399)])
+  expect fees(d, fee_bps) == [ada(25_000)]
+  let o = fee_output_with(own_ref(), from_lovelace(25_000))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_ok_with_other_fee_bps() {
+  // The rate is a parameter: 100 bps of 10 ada is 0.1 ada.
+  let d = allocation()
+  let o = fee_output_with(own_ref(), from_lovelace(100_000))
+  run_with_bps(100, Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_without_fee_output() fail {
+  let d = allocation()
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi)]))
+}
+
+test claim_fee_at_other_address() fail {
+  let d = allocation()
+  let o = Output { ..fee_output(d), address: from_verification_key(funder_vkh) }
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_at_fee_key_with_stake_credential() fail {
+  // The fee address is compared in full, stake credential included.
+  let d = allocation()
+  let o = Output {
+    ..fee_output(d),
+    address: Address {
+      payment_credential: VerificationKey(treasury_vkh),
+      stake_credential: Some(Inline(VerificationKey(stake_vkh))),
+    },
+  }
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_tagged_with_other_allocation() fail {
+  let d = allocation()
+  let o = fee_output_with(ref(1), bundle_value(fees(d, fee_bps)))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_tagged_by_another_protocol() fail {
+  // An output another validator requires (here, tagged with its own datum)
+  // at the same address does not count as this allocation's fee.
+  let d = allocation()
+  let o = fee_output_with(
+    as_data("other-protocol"),
+    bundle_value(fees(d, fee_bps)),
+  )
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_without_datum() fail {
+  let d = allocation()
+  let o = Output { ..fee_output(d), datum: NoDatum }
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_with_datum_hash() fail {
+  let d = allocation()
+  let o = Output {
+    ..fee_output(d),
+    datum: DatumHash(
+      #"0000000000000000000000000000000000000000000000000000000000000000",
+    ),
+  }
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_short_by_one_lovelace() fail {
+  let d = allocation()
+  let o = fee_output_with(own_ref(), from_lovelace(25_000 - 1))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_short_of_token() fail {
+  let d = ada_and_token()
+  let o = fee_output_with(own_ref(), bundle_value([ada(25_000), token(2_499)]))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test claim_fee_split_over_two_outputs() fail {
+  // Each asset's fee in its own tagged output: one output must hold all.
+  let d = ada_and_token()
+  let a = fee_output_with(own_ref(), from_lovelace(25_000))
+  let t = fee_output_with(own_ref(), bundle_value([token(2_500)]))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), a, t]))
+}
+
+test claim_fee_paid_into_the_stream() fail {
+  // Extra value in the stream output is not a fee payment.
+  let d = allocation()
+  let o = stream_output_with(stream_datum(d, hi), amount + 25_000)
+  run(Claim, claim_tx_without_fee(d, [o]))
+}
+
+test reclaim_ok_without_fee_output() {
+  // Unclaimed allocations go back to the funder for free.
+  run(Reclaim, reclaim_tx(ada_and_token()))
 }
 
 // --------------------------------------------------- datum (both actions) --
@@ -556,6 +856,8 @@ test claim_ok_input_with_datum_hash() {
   }
   reward_allocation.reward_allocation.spend(
     vesting_hash,
+    fee_address(),
+    fee_bps,
     Some(allocation()),
     Claim,
     own_ref(),
@@ -596,6 +898,8 @@ test reclaim_ok_input_with_datum_hash() {
   }
   reward_allocation.reward_allocation.spend(
     vesting_hash,
+    fee_address(),
+    fee_bps,
     Some(allocation()),
     Reclaim,
     own_ref(),
@@ -706,19 +1010,25 @@ test claim_with_range_entirely_after_deadline() fail {
 
 // ------------------------------------------------------- shared vectors --
 // The same datums and CBOR are asserted off-chain in
-// off-chain/src/allocation.test.ts (VECTOR_ALLOCATION_CBOR, VECTOR_STREAM_CBOR):
+// off-chain/src/allocation.test.ts (VECTOR_ALLOCATION_CBOR, VECTOR_STREAM_CBOR,
+// VECTOR_FEE_TAG_CBOR):
 // a change in either encoding breaks both sides.
 
 fn vector_allocation() -> AllocationDatum {
-  AllocationDatum { ..allocation(), beneficiary: Script(dao_hash) }
+  AllocationDatum { ..ada_and_token(), beneficiary: Script(dao_hash) }
 }
 
 test vector_allocation_datum_cbor() {
-  cbor.serialise(vector_allocation()) == #"d8799f4a63616d706169676e2d31d8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ffd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ff1a009896801a000186a019c3501a000f4240ff"
+  cbor.serialise(vector_allocation()) == #"d8799f4a63616d706169676e2d31d8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ffd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ff9fd8799f40401a00989680ffd8799f581ccccccccccccccccccccccccccccccccccccccccccccccccccccccccc465245574152441a000f4240ffff1a000186a019c3501a000f4240ff"
+}
+
+test vector_fee_tag_cbor() {
+  // The fee output's inline datum: the allocation's OutputReference.
+  cbor.serialise(own_ref()) == #"d8799f5820111111111111111111111111111111111111111111111111111111111111111100ff"
 }
 
 test vector_stream_datum_cbor() {
-  cbor.serialise(stream_datum(vector_allocation(), hi)) == #"d8799fd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ffd8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ff9fd8799f40401a00989680ffff1a000dbba01a000f42401a00100590ff"
+  cbor.serialise(stream_datum(vector_allocation(), hi)) == #"d8799fd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ffd8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ff9fd8799f40401a00989680ffd8799f581ccccccccccccccccccccccccccccccccccccccccccccccccccccccccc465245574152441a000f4240ffff1a000dbba01a000f42401a00100590ff"
 }
 
 // ------------------------------------------------------------ properties --
@@ -781,4 +1091,45 @@ test prop_reclaim_not_until_deadline(l via times_until_deadline()) fail {
       validity_range: interval.after(l),
     },
   )
+}
+
+// Fee (A6) and stream value (A5) per asset, over a wide range of totals.
+
+fn reward_totals() -> Fuzzer<Int> {
+  fuzz.int_between(1, 1_000_000_000_000_000)
+}
+
+/// Totals whose 25 bps fee is at least 1.
+fn feeable_totals() -> Fuzzer<Int> {
+  fuzz.int_between(400, 1_000_000_000_000_000)
+}
+
+test prop_fee_is_floored_bps(t via reward_totals()) {
+  let fee = fee_of(t, fee_bps)
+  and {
+    fee >= 0,
+    fee * 10_000 <= t * fee_bps,
+    ( fee + 1 ) * 10_000 > t * fee_bps,
+  }
+}
+
+test prop_claim_ok_with_exact_fee(t via reward_totals()) {
+  let d = with_reward([ada(t), token(t)])
+  run(Claim, claim_tx(d, [stream_output(d, hi)]))
+}
+
+test prop_claim_fee_short_of_token(t via feeable_totals()) fail {
+  let d = with_reward([ada(t), token(t)])
+  let fee = fee_of(t, fee_bps)
+  let o = fee_output_with(own_ref(), bundle_value([ada(fee), token(fee - 1)]))
+  run(Claim, claim_tx_without_fee(d, [stream_output(d, hi), o]))
+}
+
+test prop_claim_stream_short_of_token(t via reward_totals()) fail {
+  let d = with_reward([ada(amount), token(t)])
+  let o = stream_output_valued(
+    stream_datum(d, hi),
+    bundle_value([ada(amount), token(t - 1)]),
+  )
+  run(Claim, claim_tx(d, [o]))
 }
