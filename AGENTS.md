@@ -38,6 +38,8 @@ vestdrop/
 └── README.md
 ```
 
+`deployed.json` is versioned: it records the preprod deployment.
+
 Build artifacts (not source): `blueprint/plutus.json`, `on-chain/plutus.json`, `on-chain/build/`, `off-chain/dist/`, `off-chain/src/blueprint.generated.ts`, `frontend/dist/`. `on-chain/aiken.lock`, `off-chain/package-lock.json` and `frontend/package-lock.json` are lockfiles and belong in version control.
 
 ## Commands
@@ -70,6 +72,7 @@ just -f <dir>/Justfile dev        # run its dev/watch/devnet mode (only where it
 | `just -f off-chain/Justfile dev` | Prints the loaded blueprint and whether the env is ready to submit. |
 | `just -f off-chain/Justfile fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]` / `claim <fund-tx>` / `vest <stream-tx>` / `cancel <stream-tx>` / `reclaim <fund-tx>` | Reward-allocation transactions (devnet if `INDEXER_URL` is set, else Demeter). See `off-chain/src/cli.ts`. |
 | `just -f frontend/Justfile dev` / `serve` | Vite dev server on :5173 / built bundle on :4173. Both proxy `/blockfrost` to Demeter with `DEMETER_API_KEY` from `frontend/.env.local`, so the key never reaches the browser. Network from `CARDANO_NETWORK`; `INDEXER_URL` is ignored (a CIP-30 wallet cannot reach a devnet). |
+| `just deploy-preprod` | `off-chain/src/cli.ts deploy` with `CARDANO_NETWORK=preprod`: publishes `reward_allocation` (applied) and `linear_vesting` as reference scripts at the unspendable `REFERENCE_LOCK` address (`off-chain/src/deploy.ts`) and writes the root `deployed.json`. Skips when `deployed.json` already records this network and hash (`--force` to republish). Transactions still attach the scripts inline; the reference UTxOs are not used yet. |
 | `aiken check -m <pattern>` (in `on-chain/`) | Run only matching tests. `aiken check --seed <n>` reproduces a property-test failure. |
 
 ## Network

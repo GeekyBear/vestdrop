@@ -67,6 +67,17 @@ The `devnet/` directory runs a local throwaway chain via Yaci DevKit. `just test
 just test-integration
 ```
 
+## Deployment (preprod)
+
+Both validators are published on preprod as reference scripts, held at an unspendable native-script address (`before slot 0`). Full record in [`deployed.json`](deployed.json); reproduce with `just deploy-preprod`.
+
+| Validator | Script hash | Script address | Reference script UTxO |
+|---|---|---|---|
+| `reward_allocation` (parameter `vesting_script` = `22de5b9b…8bb1`) | `585313fc3d2e331804265449af8bdd6b9e3cd3122a2805e18232bcb1` | `addr_test1wpv9xylu85hrxxqyye2yntutm44eu0xnzg4zsp0psgetevglzd3ak` | `1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#0` |
+| `linear_vesting` (ContractsLibrary, unmodified) | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` | `1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#1` |
+
+**Policy IDs: none.** The protocol mints no tokens.
+
 ## Network
 
 The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project targets **preprod**:

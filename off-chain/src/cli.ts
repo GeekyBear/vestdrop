@@ -1,8 +1,17 @@
-import { ADA } from "@contracts-library/meshjs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { keyCredentialOf, PUBLIC_NETWORK_LAG_MS, vestingDatumOf } from "./allocation.js";
+import { ADA } from "@contracts-library/meshjs";
+import { TxBuilder } from "@meshsdk/core";
+
+import {
+  keyCredentialOf,
+  PUBLIC_NETWORK_LAG_MS,
+  VESTING_SCRIPT_HASH,
+  vestingDatumOf,
+} from "./allocation.js";
 import { bundledBlueprint, findValidator, hasBundledBlueprint } from "./blueprint.js";
-import { createRewardAllocationFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+import { type Deployment, REFERENCE_LOCK, referenceScriptParts, scriptHash } from "./deploy.js";
+import { createRewardAllocationFromEnv, loadEnv, resolveNetwork, topupOnDevnet } from "./node.js";
 
 // Runnable entry point for `just dev` / `npm start` and the transaction
 // commands. Submits to the local devnet when INDEXER_URL is set in ../.env,
@@ -16,6 +25,7 @@ import { createRewardAllocationFromEnv, loadEnv, topupOnDevnet } from "./node.js
 //   npx tsx src/cli.ts vest <stream-tx>        # vesting Claim (beneficiary)
 //   npx tsx src/cli.ts cancel <stream-tx>      # vesting Cancel (funder)
 //   npx tsx src/cli.ts reclaim <fund-tx>       # expired allocations (funder)
+//   npx tsx src/cli.ts deploy [--force]        # reference scripts → ../deployed.json
 
 const MINUTE = 60_000;
 
@@ -159,6 +169,63 @@ async function reclaim(args: string[]): Promise<void> {
   console.log(`${allocations.length} allocation(s) reclaimed. tx: ${txHash}`);
 }
 
+const DEPLOYED_JSON = "../deployed.json";
+
+/**
+ * Publish both validators as reference scripts at an unspendable address and
+ * record the deployment in ../deployed.json. Public networks only. Skips when
+ * the file already records this network and these hashes, unless --force.
+ */
+async function deploy(args: string[]): Promise<void> {
+  const env = requireEnv();
+  if (env.provider.kind === "yaci") throw new Error("deploy targets a public network: unset INDEXER_URL");
+  const { contract, wallet, provider } = await createRewardAllocationFromEnv({ env });
+  const allocationHash = scriptHash(contract.script);
+  if (!args.includes("--force") && existsSync(DEPLOYED_JSON)) {
+    const prev = JSON.parse(readFileSync(DEPLOYED_JSON, "utf-8")) as Deployment;
+    if (prev.network === env.network && prev.validators.reward_allocation.hash === allocationHash) {
+      console.log(`Already deployed on ${env.network} (${DEPLOYED_JSON}); pass --force to publish again.`);
+      return;
+    }
+  }
+  const builder = new TxBuilder({ network: await resolveNetwork(env, provider), provider });
+  const lockAddress = builder.scriptAddress(REFERENCE_LOCK);
+  const built = await builder.build(referenceScriptParts(contract.script, lockAddress), { payer: wallet });
+  await built.sign();
+  await built.submit();
+  console.log(`Submitted ${built.txHash}; waiting for a block ...`);
+  await built.awaitInclusion({ timeoutMs: 5 * 60_000 });
+  const ref = (label: string) => {
+    const o = built.outputs.find((u) => u.label === label);
+    if (!o) throw new Error(`No ${label} output in the deploy transaction`);
+    return `${o.txHash}#${o.outputIndex}`;
+  };
+  const deployment: Deployment = {
+    network: env.network,
+    deployedAt: new Date().toISOString(),
+    referenceLockAddress: lockAddress,
+    validators: {
+      reward_allocation: {
+        hash: allocationHash,
+        address: contract.allocationAddress,
+        ref: ref("reward_allocation"),
+        parameters: { vesting_script: VESTING_SCRIPT_HASH },
+      },
+      linear_vesting: {
+        hash: VESTING_SCRIPT_HASH,
+        address: contract.streamAddress,
+        ref: ref("linear_vesting"),
+      },
+    },
+    policyIds: [],
+  };
+  writeFileSync(DEPLOYED_JSON, `${JSON.stringify(deployment, null, 2)}\n`);
+  console.log(`Deployed on ${env.network}. tx: ${built.txHash}`);
+  console.log(`  reward_allocation ${allocationHash}  ${deployment.validators.reward_allocation.ref}`);
+  console.log(`  linear_vesting    ${VESTING_SCRIPT_HASH}  ${deployment.validators.linear_vesting.ref}`);
+  console.log(`Wrote ${DEPLOYED_JSON}`);
+}
+
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   status: () => status(),
   fund,
@@ -166,6 +233,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   vest,
   cancel,
   reclaim,
+  deploy,
 };
 
 async function main(): Promise<void> {

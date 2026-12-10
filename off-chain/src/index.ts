@@ -7,3 +7,4 @@
 // "vestdrop-off-chain/node" subpath so they never reach a browser bundle.
 export * from "./allocation.js";
 export * from "./blueprint.js";
+export * from "./deploy.js";
