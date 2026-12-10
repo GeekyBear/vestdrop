@@ -20,6 +20,7 @@ import {
   allocationScript,
   assertValidAllocation,
   blueprintVestingHash,
+  chainNow,
   claimAllocationParts,
   fundParts,
   reclaimParts,
@@ -282,5 +283,29 @@ describe("Reclaim parts", () => {
 describe("vesting datum decoding", () => {
   it("decodes the shared stream vector", () => {
     expect(vestingDatumFromCbor(VECTOR_STREAM_CBOR)).toEqual(streamDatumFor(VECTOR, VECTOR_START));
+  });
+});
+
+describe("chainNow (lower bounds follow the chain tip)", () => {
+  const wall = 1_800_000_000_000;
+  const tipAt = (ms: number) => ({ fetchLatestBlock: async () => ({ time: ms / 1000 }) });
+
+  it("uses the latest block's time when the tip trails the wall clock", async () => {
+    // Preview: the tip was 74 s behind the clock when a vest built at
+    // `Date.now() - 2 s` was refused (OutsideValidityIntervalUTxO).
+    expect(await chainNow(tipAt(wall - 74_000), wall)).toBe(wall - 74_000);
+  });
+
+  it("never goes past the wall clock", async () => {
+    expect(await chainNow(tipAt(wall + 5_000), wall)).toBe(wall);
+  });
+
+  it("falls back to a lagged wall clock without fetchLatestBlock", async () => {
+    expect(await chainNow({}, wall)).toBe(wall - 60_000);
+    expect(await chainNow({}, wall, 10_000)).toBe(wall - 10_000);
+  });
+
+  it("refuses a block without a time", async () => {
+    await expect(chainNow({ fetchLatestBlock: async () => ({}) }, wall)).rejects.toThrow(/no time/);
   });
 });

@@ -488,6 +488,30 @@ export function reclaimParts(p: ReclaimParams): PartEntry[] {
 
 export type AllocationProvider = IFetcher & ISubmitter;
 
+/**
+ * The latest time a transaction's lower bound may take, ms. The ledger checks
+ * a lower bound against the slot of its chain tip, not the wall clock, and on
+ * a public network the tip trails the clock by tens of seconds (a block every
+ * ~20 s on average, plus indexer lag). So: the latest block's time when the
+ * provider can report it, never later than `wallNow`; else `wallNow` minus
+ * `fallbackLagMs`.
+ */
+export async function chainNow(
+  provider: unknown,
+  wallNow: number = Date.now(),
+  fallbackLagMs = 60_000,
+): Promise<number> {
+  const latest = (provider as { fetchLatestBlock?: () => Promise<{ time: number }> })
+    .fetchLatestBlock;
+  if (typeof latest !== "function") return wallNow - fallbackLagMs;
+  const block = await latest.call(provider);
+  const tipMs = Number(block?.time) * 1000;
+  if (!Number.isFinite(tipMs) || tipMs <= 0) {
+    throw new Error("The provider returned no time for the latest block");
+  }
+  return Math.min(wallNow, tipMs);
+}
+
 export interface RewardAllocationContractInput {
   /** Give a MeshWallet the same provider object (see contract.ts). */
   provider: AllocationProvider;
@@ -597,9 +621,9 @@ export class RewardAllocationContract {
       utxo,
       datum: allocationDatumOf(utxo),
     }));
-    const now = options.now ?? Date.now();
-    // `from: deadline + 1` rounds up to a slot start, which must not be in
-    // the future.
+    const now = options.now ?? (await chainNow(this.provider));
+    // `from: deadline + 1` rounds up to a slot start, which must not be
+    // after the chain tip.
     const currentSlotStart = this.slotStart(now);
     const late = allocations.find((a) => a.datum.claimDeadline + 1 > currentSlotStart);
     if (late !== undefined) {
@@ -615,16 +639,19 @@ export class RewardAllocationContract {
   };
 
   /**
-   * Vesting `Claim` on a stream: withdraw what has vested by the current slot
-   * (`claimParts` of ContractsLibrary). `lagMs` moves the lower bound back to
-   * allow for a node tip behind the wall clock; vesting is computed there.
+   * Vesting `Claim` on a stream: withdraw what has vested by the lower bound
+   * (`claimParts` of ContractsLibrary). The lower bound is `now` (default: the
+   * chain tip's time, see `chainNow`) minus `lagMs` (default 0), rounded down
+   * to a slot start; vesting is computed there.
    */
   claimStream = async (
     streamUtxo: UTxO,
     options: { now?: number; lagMs?: number; authorizer?: ScriptAuthorizer } = {},
   ): Promise<BuiltTx> => {
     const datum = vestingDatumOf(streamUtxo);
-    const validFrom = this.slotStart((options.now ?? Date.now()) - (options.lagMs ?? 2_000));
+    const validFrom = this.slotStart(
+      (options.now ?? (await chainNow(this.provider))) - (options.lagMs ?? 0),
+    );
     if (validFrom <= datum.startTime) {
       throw new Error("Nothing has vested yet: the stream has not started");
     }
@@ -634,13 +661,18 @@ export class RewardAllocationContract {
     );
   };
 
-  /** Vesting `Cancel`: the locker (funder) recovers a stream after `recoveryTime`. */
+  /**
+   * Vesting `Cancel`: the locker (funder) recovers a stream after
+   * `recoveryTime`. Lower bound as in `claimStream`.
+   */
   cancelStream = async (
     streamUtxo: UTxO,
     options: { now?: number; lagMs?: number; authorizer?: ScriptAuthorizer } = {},
   ): Promise<BuiltTx> => {
     const datum = vestingDatumOf(streamUtxo);
-    const validFrom = this.slotStart((options.now ?? Date.now()) - (options.lagMs ?? 2_000));
+    const validFrom = this.slotStart(
+      (options.now ?? (await chainNow(this.provider))) - (options.lagMs ?? 0),
+    );
     if (validFrom < datum.recoveryTime) {
       throw new Error("Cannot cancel before the stream's recoveryTime");
     }
