@@ -7,6 +7,12 @@
  * stream is then claimed or cancelled with `claimParts` / `cancelParts` from
  * `@contracts-library/meshjs`.
  *
+ * The reward is a bundle of assets (ada and/or native tokens). A Claim also
+ * pays the protocol fee (`fee.bps` of each reward asset) to `fee.address`,
+ * tagged with the allocation's output reference (A6). Fund locks the reward,
+ * the fee and a lovelace deposit that pads the stream and fee outputs to
+ * min-ada at claim time.
+ *
  * Pure part builders (`fundParts`, `claimAllocationParts`, `reclaimParts`)
  * return `PartEntry[]` for `TxBuilder.build(parts, { payer })`, like the
  * library's vesting builders. `RewardAllocationContract` wraps them with a
@@ -17,16 +23,21 @@
  */
 
 import {
+  assertValidBundle,
   authorizationParts,
   cancelParts,
   claimParts,
   type Credential,
+  addressToData,
   credentialToData,
   type ScriptAuthorizer,
   slotStart,
+  type VestedAsset,
+  vestedAssetToData,
   type VestingDatum,
   vestingDatumToData,
   vestingScript,
+  vestingScriptAddress,
 } from "@contracts-library/meshjs";
 import {
   applyParamsToScript,
@@ -34,6 +45,7 @@ import {
   type Data,
   deserializeAddress,
   deserializeDatum,
+  getOutputMinLovelace,
   type IFetcher,
   type ISubmitter,
   mConStr0,
@@ -49,6 +61,7 @@ import {
   type TxWallet,
   type UTxO,
   validity,
+  type ValueInput,
 } from "@meshsdk/core";
 
 import {
@@ -57,19 +70,19 @@ import {
   findValidator,
   LANGUAGE_VERSION,
 } from "./blueprint.js";
+import { type FeeConfig, feeConfigFor, feesOf, outputReferenceToData } from "./protocol.js";
 
-export type { Credential, ScriptAuthorizer };
+export type { Credential, FeeConfig, ScriptAuthorizer, VestedAsset };
 
 /** Hash of the ContractsLibrary linear vesting validator (spec: parameter). */
 export const VESTING_SCRIPT_HASH =
   "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1";
 
 /**
- * Default lower limit for `amount`, in lovelace: the stream output must hold
- * `amount` and at least its min-ada. The stream output (address + 6-field
- * inline datum) needs well under this at current protocol parameters.
+ * Lovelace per byte of a UTxO (`coinsPerUTxOByte`) used to size min-ada when
+ * none is given: the value on preview, preprod, mainnet and Yaci DevKit.
  */
-export const DEFAULT_MIN_AMOUNT = 2_000_000n;
+export const DEFAULT_COINS_PER_UTXO_SIZE = 4310;
 
 /** Off-chain mirror of the on-chain `AllocationDatum`. */
 export interface AllocationDatum {
@@ -79,8 +92,12 @@ export interface AllocationDatum {
   funder: Credential;
   /** Claims; becomes the stream's `beneficiary`. */
   beneficiary: Credential;
-  /** Reward in lovelace. */
-  amount: bigint;
+  /**
+   * Reward bundle, vested together: strictly ascending by
+   * `(policyId, assetName)` (ada is `("", "")`), every `total > 0` (A4).
+   * See `sortVestingBundle`.
+   */
+  reward: VestedAsset[];
   /** `endTime - startTime` of the stream, ms. */
   vestingDuration: number;
   /** `recoveryTime - endTime` of the stream, ms. */
@@ -91,13 +108,13 @@ export interface AllocationDatum {
 
 // ------------------------------------------------------------ encoding --
 
-/** `AllocationDatum` as Data: `Constr 0 [campaign_id, funder, beneficiary, amount, vesting_duration, recovery_grace, claim_deadline]`. */
+/** `AllocationDatum` as Data: `Constr 0 [campaign_id, funder, beneficiary, reward, vesting_duration, recovery_grace, claim_deadline]`. */
 export function allocationDatumToData(d: AllocationDatum): Data {
   return mConStr0([
     d.campaignId,
     credentialToData(d.funder),
     credentialToData(d.beneficiary),
-    d.amount,
+    d.reward.map(vestedAssetToData),
     d.vestingDuration,
     d.recoveryGrace,
     d.claimDeadline,
@@ -147,6 +164,18 @@ function credentialFromJson(d: JsonData): Credential {
   return { kind: tag === 0 ? "key" : "script", hash: bytesOf(hash!, "a credential hash") };
 }
 
+function bundleFromJson(d: JsonData, what: string): VestedAsset[] {
+  if (!("list" in d)) throw new Error(`Not ${what}: expected a list`);
+  return d.list.map((a) => {
+    const [policy, name, total] = constrOf(a, 3, "a VestedAsset");
+    return {
+      policyId: bytesOf(policy!, "policy"),
+      assetName: bytesOf(name!, "name"),
+      total: intOf(total!, "total"),
+    };
+  });
+}
+
 /**
  * Decode an allocation datum from its CBOR hex (a UTxO's `plutusData`).
  * Throws when it is not an `AllocationDatum`.
@@ -156,13 +185,13 @@ export function allocationDatumFromCbor(cbor: string): AllocationDatum {
   if (!("fields" in d) || Number(d.constructor) !== 0) {
     throw new Error("Not an AllocationDatum: expected constructor 0");
   }
-  const [campaign, funder, beneficiary, amount, duration, grace, deadline] =
+  const [campaign, funder, beneficiary, reward, duration, grace, deadline] =
     constrOf(d, 7, "an AllocationDatum");
   return {
     campaignId: bytesOf(campaign!, "campaign_id"),
     funder: credentialFromJson(funder!),
     beneficiary: credentialFromJson(beneficiary!),
-    amount: intOf(amount!, "amount"),
+    reward: bundleFromJson(reward!, "reward"),
     vestingDuration: safeNumber(intOf(duration!, "vesting_duration"), "vesting_duration"),
     recoveryGrace: safeNumber(intOf(grace!, "recovery_grace"), "recovery_grace"),
     claimDeadline: safeNumber(intOf(deadline!, "claim_deadline"), "claim_deadline"),
@@ -187,18 +216,10 @@ export function vestingDatumFromCbor(cbor: string): VestingDatum {
     throw new Error("Not a VestingDatum: expected constructor 0");
   }
   const [beneficiary, locker, vesting, start, end, recovery] = constrOf(d, 6, "a VestingDatum");
-  if (!("list" in vesting!)) throw new Error("Not a VestingDatum: expected a list");
   return {
     beneficiary: credentialFromJson(beneficiary!),
     locker: credentialFromJson(locker!),
-    vesting: vesting.list.map((a) => {
-      const [policy, name, total] = constrOf(a, 3, "a VestedAsset");
-      return {
-        policyId: bytesOf(policy!, "policy"),
-        assetName: bytesOf(name!, "name"),
-        total: intOf(total!, "total"),
-      };
-    }),
+    vesting: bundleFromJson(vesting!, "vesting"),
     startTime: safeNumber(intOf(start!, "start_time"), "start_time"),
     endTime: safeNumber(intOf(end!, "end_time"), "end_time"),
     recoveryTime: safeNumber(intOf(recovery!, "recovery_time"), "recovery_time"),
@@ -239,15 +260,18 @@ export function blueprintVestingHash(blueprint: Blueprint): string | undefined {
 }
 
 /**
- * `reward_allocation` applied to the vesting script hash, in the form Mesh
- * expects. Throws when the blueprint's `linear_vesting` does not hash to the
- * one `@contracts-library/meshjs` targets: streams would go to an address no
+ * `reward_allocation` applied to its three parameters (the vesting script
+ * hash, the fee address and the fee rate), in the form Mesh expects. Throws
+ * when the blueprint's `linear_vesting` does not hash to the one
+ * `@contracts-library/meshjs` targets: streams would go to an address no
  * vesting builder can spend.
  */
 export function allocationScript(
   blueprint: Blueprint,
+  fee: FeeConfig,
   vestingHash: string = VESTING_SCRIPT_HASH,
 ): PlutusScript {
+  assertValidFee(fee);
   const libraryHash = resolveScriptHash(vestingScript().code, LANGUAGE_VERSION);
   if (libraryHash !== vestingHash) {
     throw new Error(
@@ -261,7 +285,11 @@ export function allocationScript(
     );
   }
   return {
-    code: applyParamsToScript(getRewardAllocationValidator(blueprint), [vestingHash]),
+    code: applyParamsToScript(getRewardAllocationValidator(blueprint), [
+      vestingHash,
+      addressToData(fee.address),
+      fee.bps,
+    ]),
     version: LANGUAGE_VERSION,
   };
 }
@@ -275,7 +303,7 @@ export function streamDatumFor(d: AllocationDatum, startTime: number): VestingDa
   return {
     beneficiary: d.beneficiary,
     locker: d.funder,
-    vesting: [{ policyId: "", assetName: "", total: d.amount }],
+    vesting: d.reward,
     startTime,
     endTime,
     recoveryTime: endTime + d.recoveryGrace,
@@ -287,15 +315,36 @@ export function streamDatumFor(d: AllocationDatum, startTime: number): VestingDa
 const HASH = /^[0-9a-f]{56}$/;
 const HEX = /^([0-9a-f]{2})*$/;
 
+/** Throws unless `fee` is a usable fee configuration. */
+export function assertValidFee(fee: FeeConfig): void {
+  if (!Number.isSafeInteger(fee.bps) || fee.bps < 0 || fee.bps > 10_000) {
+    throw new Error("fee.bps must be an integer between 0 and 10000");
+  }
+  addressToData(fee.address); // throws on an address without a payment credential
+}
+
+/**
+ * Throws unless `reward` is a bundle A4 accepts: non-empty, strictly ascending
+ * by `(policyId, assetName)` with ada as `("", "")`, every total > 0.
+ */
+export function assertValidReward(reward: VestedAsset[]): void {
+  if (reward.length === 0) throw new Error("reward must hold at least one asset");
+  for (const a of reward) {
+    const ada = a.policyId === "" && a.assetName === "";
+    if (!ada && !HASH.test(a.policyId)) throw new Error(`Bad policy id "${a.policyId}"`);
+    if (!HEX.test(a.assetName) || a.assetName.length > 64) {
+      throw new Error(`Bad asset name "${a.assetName}": up to 32 bytes of hex`);
+    }
+    if (a.total <= 0n) throw new Error("Every reward total must be > 0");
+  }
+  assertValidBundle(reward);
+}
+
 /**
  * Throws unless `d` can be funded: the checks the spec puts on the Fund
  * builder, since Fund runs no script. `now` is the current time (ms).
  */
-export function assertValidAllocation(
-  d: AllocationDatum,
-  now: number,
-  minAmount: bigint = DEFAULT_MIN_AMOUNT,
-): void {
+export function assertValidAllocation(d: AllocationDatum, now: number): void {
   if (!HEX.test(d.campaignId)) throw new Error("campaignId must be hex");
   for (const [name, c] of [
     ["funder", d.funder],
@@ -303,12 +352,7 @@ export function assertValidAllocation(
   ] as const) {
     if (!HASH.test(c.hash)) throw new Error(`${name} hash must be 28 bytes of hex`);
   }
-  if (d.amount <= 0n) throw new Error("amount must be > 0");
-  if (d.amount < minAmount) {
-    throw new Error(
-      `amount ${d.amount} is below ${minAmount} lovelace: the stream output could not hold it`,
-    );
-  }
+  assertValidReward(d.reward);
   for (const [name, v] of [
     ["vestingDuration", d.vestingDuration],
     ["recoveryGrace", d.recoveryGrace],
@@ -375,6 +419,114 @@ export async function unregisteredScriptAuthorizers(
   return missing;
 }
 
+// ----------------------------------------------------- values and min-ada --
+
+const unitOf = (a: VestedAsset): string =>
+  a.policyId === "" && a.assetName === "" ? "lovelace" : a.policyId + a.assetName;
+
+/** Lovelace in a bundle (its `("", "")` entry), 0 when it has none. */
+export function lovelaceIn(bundle: VestedAsset[]): bigint {
+  return bundle.find((a) => a.policyId === "" && a.assetName === "")?.total ?? 0n;
+}
+
+/** Sum of bundles, by asset, as a Mesh value (`{ lovelace, [unit]: qty }`). */
+export function bundleValue(...bundles: VestedAsset[][]): Record<string, bigint> {
+  const value: Record<string, bigint> = {};
+  for (const a of bundles.flat()) value[unitOf(a)] = (value[unitOf(a)] ?? 0n) + a.total;
+  return value;
+}
+
+/**
+ * The least lovelace an output at `address` holding `bundle` (lovelace
+ * included) and an inline `datum` needs, at `coinsPerUtxoSize`.
+ */
+export function minLovelaceFor(
+  address: string,
+  bundle: Record<string, bigint>,
+  datum: Data,
+  coinsPerUtxoSize: number = DEFAULT_COINS_PER_UTXO_SIZE,
+): bigint {
+  const amount = Object.entries({ lovelace: 0n, ...bundle }).map(([unit, q]) => ({
+    unit,
+    quantity: q.toString(),
+  }));
+  return getOutputMinLovelace(
+    { address, amount, datum: { type: "Inline", data: { type: "Mesh", content: datum } } },
+    coinsPerUtxoSize,
+  );
+}
+
+/** `bundle` with its lovelace raised to the output's min-ada when below it. */
+function padded(
+  address: string,
+  bundle: Record<string, bigint>,
+  datum: Data,
+  coinsPerUtxoSize?: number,
+): Record<string, bigint> {
+  const lovelace = bundle.lovelace ?? 0n;
+  const min = minLovelaceFor(address, bundle, datum, coinsPerUtxoSize);
+  return { ...bundle, lovelace: lovelace > min ? lovelace : min };
+}
+
+/** The stream output a claim of `d` creates at `streamAddress`, starting at `startTime`. */
+function streamOutputValue(
+  d: AllocationDatum,
+  streamAddress: string,
+  startTime: number,
+  coinsPerUtxoSize?: number,
+): Record<string, bigint> {
+  return padded(
+    streamAddress,
+    bundleValue(d.reward),
+    vestingDatumToData(streamDatumFor(d, startTime)),
+    coinsPerUtxoSize,
+  );
+}
+
+/** The fee output a claim of the allocation at `ref` creates, or undefined when no fee is due. */
+function feeOutputValue(
+  d: AllocationDatum,
+  fee: FeeConfig,
+  ref: { txHash: string; outputIndex: number },
+  coinsPerUtxoSize?: number,
+): Record<string, bigint> | undefined {
+  const fees = feesOf(d.reward, fee.bps);
+  if (fees.length === 0) return undefined;
+  return padded(fee.address, bundleValue(fees), outputReferenceToData(ref), coinsPerUtxoSize);
+}
+
+/**
+ * Lovelace the funder adds to an allocation so the claim can pad the stream
+ * and fee outputs to min-ada (spec: Deposit). Sized for the largest datum a
+ * claim can produce (stream starting at `claimDeadline`, a 3-byte output
+ * index in the fee tag). What a claim does not need goes to the beneficiary
+ * as change; a reclaim returns it to the funder.
+ */
+export function depositFor(
+  d: AllocationDatum,
+  fee: FeeConfig,
+  coinsPerUtxoSize?: number,
+): bigint {
+  const streamAddress = vestingScriptAddress(0); // the length is the same on every network
+  const stream = streamOutputValue(d, streamAddress, d.claimDeadline, coinsPerUtxoSize);
+  let deposit = stream.lovelace! - lovelaceIn(d.reward);
+  const feeValue = feeOutputValue(d, fee, { txHash: "00".repeat(32), outputIndex: 65_535 }, coinsPerUtxoSize);
+  if (feeValue !== undefined) deposit += feeValue.lovelace! - lovelaceIn(feesOf(d.reward, fee.bps));
+  return deposit;
+}
+
+/** What a Fund locks for `d`: the reward, its fees and the deposit (at least the allocation's own min-ada). */
+export function allocationValue(
+  d: AllocationDatum,
+  fee: FeeConfig,
+  allocationAddress: string,
+  coinsPerUtxoSize?: number,
+): Record<string, bigint> {
+  const value = bundleValue(d.reward, feesOf(d.reward, fee.bps));
+  value.lovelace = (value.lovelace ?? 0n) + depositFor(d, fee, coinsPerUtxoSize);
+  return padded(allocationAddress, value, allocationDatumToData(d), coinsPerUtxoSize);
+}
+
 // --------------------------------------------------------- part builders --
 
 export interface FundParams {
@@ -382,19 +534,24 @@ export interface FundParams {
   allocations: AllocationDatum[];
   /** The allocation script address (see `RewardAllocationContract`). */
   allocationAddress: string;
+  /** The fee the allocation script was applied to. */
+  fee: FeeConfig;
   /** Current time, ms. */
   now: number;
-  minAmount?: bigint;
+  coinsPerUtxoSize?: number;
 }
 
-/** Fund: one output per allocation, holding exactly `amount`, inline datum. */
+/**
+ * Fund: one output per allocation with an inline datum, holding the reward,
+ * its fee and the deposit (`allocationValue`).
+ */
 export function fundParts(p: FundParams): PartEntry[] {
   if (p.allocations.length === 0) throw new Error("Nothing to fund");
   return p.allocations.map((d, i) => {
-    assertValidAllocation(d, p.now, p.minAmount);
+    assertValidAllocation(d, p.now);
     return output({
       address: p.allocationAddress,
-      value: { lovelace: d.amount },
+      value: allocationValue(d, p.fee, p.allocationAddress, p.coinsPerUtxoSize) as ValueInput,
       datum: { type: "inline", data: allocationDatumToData(d) },
       label: `allocation${i}`,
     });
@@ -407,6 +564,8 @@ export interface ClaimAllocationParams {
   /** Its datum (`allocationDatumOf(allocationUtxo)`). */
   datum: AllocationDatum;
   script: PlutusScript;
+  /** The fee the allocation script was applied to. */
+  fee: FeeConfig;
   /** The vesting script address without stake credential. */
   streamAddress: string;
   /**
@@ -417,10 +576,13 @@ export interface ClaimAllocationParams {
   until: number;
   /** For a script beneficiary: how to invoke it (withdraw-0). */
   authorizer?: ScriptAuthorizer;
+  coinsPerUtxoSize?: number;
 }
 
 /**
- * Claim: spend one allocation and create its stream starting at `until`.
+ * Claim: spend one allocation, create its stream starting at `until` and pay
+ * the fee, tagged with the allocation's output reference (A6). Both outputs
+ * are padded to min-ada; the rest of the deposit is the beneficiary's change.
  * A2 allows a single allocation per transaction.
  */
 export function claimAllocationParts(p: ClaimAllocationParams): PartEntry[] {
@@ -428,9 +590,16 @@ export function claimAllocationParts(p: ClaimAllocationParams): PartEntry[] {
   if (p.until > d.claimDeadline) {
     throw new Error("The claim's upper bound is after claimDeadline");
   }
-  if (d.amount <= 0n || d.vestingDuration <= 0 || d.recoveryGrace <= 0) {
+  try {
+    assertValidReward(d.reward);
+  } catch {
     throw new Error("This allocation can never be claimed (A4): reclaim it instead");
   }
+  if (d.vestingDuration <= 0 || d.recoveryGrace <= 0) {
+    throw new Error("This allocation can never be claimed (A4): reclaim it instead");
+  }
+  const ref = p.allocationUtxo.input;
+  const feeValue = feeOutputValue(d, p.fee, ref, p.coinsPerUtxoSize);
   return [
     spend.plutus({
       utxo: p.allocationUtxo,
@@ -440,10 +609,20 @@ export function claimAllocationParts(p: ClaimAllocationParams): PartEntry[] {
     }),
     output({
       address: p.streamAddress,
-      value: { lovelace: d.amount },
+      value: streamOutputValue(d, p.streamAddress, p.until, p.coinsPerUtxoSize) as ValueInput,
       datum: { type: "inline", data: vestingDatumToData(streamDatumFor(d, p.until)) },
       label: "stream",
     }),
+    ...(feeValue === undefined
+      ? []
+      : [
+          output({
+            address: p.fee.address,
+            value: feeValue as ValueInput,
+            datum: { type: "inline", data: outputReferenceToData(ref) },
+            label: "fee",
+          }),
+        ]),
     authorizationParts(d.beneficiary, p.authorizer),
     validity({ until: p.until }),
   ];
@@ -528,10 +707,17 @@ export interface RewardAllocationContractInput {
   wallet: TxWallet;
   /** Defaults to the blueprint bundled at build time. */
   blueprint?: Blueprint;
+  /**
+   * The protocol fee the script is applied to. Defaults to the committed one
+   * for `network` (`FEE_ADDRESS`, `FEE_BPS` in protocol.ts); required on a
+   * network without one, such as a devnet.
+   */
+  fee?: FeeConfig;
 }
 
 export class RewardAllocationContract {
   readonly script: PlutusScript;
+  readonly fee: FeeConfig;
   readonly allocationAddress: string;
   /** Where streams go: the vesting script, no stake credential (A5). */
   readonly streamAddress: string;
@@ -550,7 +736,14 @@ export class RewardAllocationContract {
     this.provider = input.provider;
     this.wallet = input.wallet;
     this.builder = new TxBuilder({ network: input.network, provider: input.provider });
-    this.script = allocationScript(blueprint);
+    const fee = input.fee ?? feeConfigFor(input.network);
+    if (fee === undefined) {
+      throw new Error(
+        "No protocol fee is configured for this network: pass `fee` ({ address, bps }).",
+      );
+    }
+    this.fee = fee;
+    this.script = allocationScript(blueprint, fee);
     this.allocationAddress = this.builder.scriptAddress(this.script);
     this.streamAddress = this.builder.scriptAddress(vestingScript());
   }
@@ -558,6 +751,11 @@ export class RewardAllocationContract {
   /** The start of the slot containing `time` on this network. */
   slotStart(time: number): number {
     return slotStart(this.builder, time);
+  }
+
+  /** What a Fund locks for `d` here: reward, fee and deposit (see `allocationValue`). */
+  allocationValue(d: AllocationDatum): Record<string, bigint> {
+    return allocationValue(d, this.fee, this.allocationAddress);
   }
 
   /**
@@ -568,13 +766,13 @@ export class RewardAllocationContract {
    */
   fund = async (
     allocations: AllocationDatum[],
-    options: { now?: number; minAmount?: bigint; allowUnregisteredAuthorizers?: boolean } = {},
+    options: { now?: number; allowUnregisteredAuthorizers?: boolean } = {},
   ): Promise<BuiltTx> => {
     const parts = fundParts({
       allocations,
       allocationAddress: this.allocationAddress,
+      fee: this.fee,
       now: options.now ?? Date.now(),
-      minAmount: options.minAmount,
     });
     if (!options.allowUnregisteredAuthorizers) {
       const networkId = this.allocationAddress.startsWith("addr_test") ? 0 : 1;
@@ -612,6 +810,7 @@ export class RewardAllocationContract {
         allocationUtxo,
         datum,
         script: this.script,
+        fee: this.fee,
         streamAddress: this.streamAddress,
         until,
         authorizer: options.authorizer,

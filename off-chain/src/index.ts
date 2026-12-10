@@ -8,3 +8,4 @@
 export * from "./allocation.js";
 export * from "./blueprint.js";
 export * from "./deploy.js";
+export * from "./protocol.js";

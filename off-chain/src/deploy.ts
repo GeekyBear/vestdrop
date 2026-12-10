@@ -35,8 +35,11 @@ export interface Deployment {
   /** Unspendable address holding the reference scripts. */
   referenceLockAddress: string;
   validators: {
-    /** `reward_allocation` applied to the `linear_vesting` hash. */
-    reward_allocation: ReferenceScript & { address: string; parameters: { vesting_script: string } };
+    /** `reward_allocation` applied to the `linear_vesting` hash and the protocol fee. */
+    reward_allocation: ReferenceScript & {
+      address: string;
+      parameters: { vesting_script: string; fee_address: string; fee_bps: number };
+    };
     /** ContractsLibrary `linear_vesting`, unmodified. */
     linear_vesting: ReferenceScript & { address: string };
   };
