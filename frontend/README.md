@@ -1,7 +1,7 @@
 # frontend — vestdrop dApp
 
 A browser app for reward campaigns on the public network set by
-`CARDANO_NETWORK` in the root `.env` (preview by default). Connect a CIP-30
+`CARDANO_NETWORK` in the root `.env` (preprod). Connect a CIP-30
 wallet (Lace, Eternl, …) switched to that network.
 
 - **New campaign** (funder): one `address ada` per line, a claim deadline, a

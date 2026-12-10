@@ -51,7 +51,7 @@ just test-off-chain
 
 ## Frontend: Vite + React
 
-The `frontend/` directory is a browser dApp for funders and beneficiaries on the network in `.env` (preview). Put a Demeter key in `frontend/.env.local` (see `frontend/.env.example`), then:
+The `frontend/` directory is a browser dApp for funders and beneficiaries on the network in `.env` (preprod). Put a Demeter key in `frontend/.env.local` (see `frontend/.env.example`), then:
 
 ```bash
 just -f frontend/Justfile dev   # http://localhost:5173
@@ -69,9 +69,9 @@ just test-integration
 
 ## Network
 
-The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project is generated for **preview**:
+The active network is controlled by a single variable — `CARDANO_NETWORK` in [`.env`](.env) — which every component reads at runtime. This project targets **preprod**:
 
 ```bash
-CARDANO_NETWORK=preview
+CARDANO_NETWORK=preprod
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`), set in the gitignored `off-chain/.env.local` and `frontend/.env.local` (see their `.env.example`).

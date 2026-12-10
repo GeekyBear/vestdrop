@@ -74,7 +74,7 @@ just -f <dir>/Justfile dev        # run its dev/watch/devnet mode (only where it
 
 ## Network
 
-`CARDANO_NETWORK` in the root `.env` (`preview` | `preprod` | `mainnet`) selects the public network; it is the only network setting. Off-chain reads it in `off-chain/src/node.ts` (`loadEnv`, default `preview` when unset or invalid) and builds the Demeter URL `https://<DEMETER_API_KEY>.cardano-<network>.blockfrost-m1.demeter.run/api/v0`. Demeter keys are per network, so `DEMETER_API_KEY` (and the `MNEMONIC` wallet's funds) in `off-chain/.env.local` must match it. `preview` and `preprod` both use network id 0. When `INDEXER_URL` is set the local devnet wins and the network is derived from it (`customNetwork`), regardless of `CARDANO_NETWORK`. Aiken has no network setting.
+`CARDANO_NETWORK` in the root `.env` (`preview` | `preprod` | `mainnet`) selects the public network; it is the only network setting. Off-chain reads it in `off-chain/src/node.ts` (`loadEnv`, default `preprod` when unset or invalid) and builds the Demeter URL `https://<DEMETER_API_KEY>.cardano-<network>.blockfrost-m1.demeter.run/api/v0`. Demeter keys are per network, so `DEMETER_API_KEY` (and the `MNEMONIC` wallet's funds) in `off-chain/.env.local` must match it. `preview` and `preprod` both use network id 0. When `INDEXER_URL` is set the local devnet wins and the network is derived from it (`customNetwork`), regardless of `CARDANO_NETWORK`. Aiken has no network setting.
 
 ## On-chain test conventions (Aiken v1.1.24, stdlib v4.0.0)
 
