@@ -126,11 +126,13 @@ async function vest(args: string[]): Promise<void> {
   const stream = await contract.streamOf(streamTx);
   if (!stream) throw new Error(`No stream output in tx ${streamTx}`);
   const txHash = await submit(await contract.claimStream(stream));
-  const rest = await contract.streamOf(txHash);
   console.log(`Vested funds withdrawn. tx: ${txHash}`);
-  if (rest) {
-    console.log(`Still locked: ${rest.output.amount.find((a) => a.unit === "lovelace")?.quantity} lovelace.`);
-    console.log(`Next time: vest ${txHash}`);
+  // What is left is locked again in this transaction's output, unless the
+  // stream is fully vested. Computed from the datum: on a public network the
+  // indexer does not know a just-submitted transaction yet (404).
+  const datum = vestingDatumOf(stream);
+  if (Date.now() < datum.endTime) {
+    console.log(`Vesting ends ${new Date(datum.endTime).toISOString()}. Next time (once confirmed): vest ${txHash}`);
   }
 }
 
