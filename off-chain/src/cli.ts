@@ -1,7 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { ADA } from "@contracts-library/meshjs";
-import { TxBuilder } from "@meshsdk/core";
+import { ADA, type VestedAsset } from "@contracts-library/meshjs";
+import {
+  guard,
+  mint,
+  type NativeScript,
+  resolveNativeScriptHash,
+  stringToHex,
+  TxBuilder,
+} from "@meshsdk/core";
 
 import {
   keyCredentialOf,
@@ -10,6 +17,7 @@ import {
   vestingDatumOf,
 } from "./allocation.js";
 import { bundledBlueprint, findValidator, hasBundledBlueprint } from "./blueprint.js";
+import { feesOf } from "./protocol.js";
 import { type Deployment, REFERENCE_LOCK, referenceScriptParts, scriptHash } from "./deploy.js";
 import { createRewardAllocationFromEnv, loadEnv, resolveNetwork, topupOnDevnet } from "./node.js";
 
@@ -20,12 +28,14 @@ import { createRewardAllocationFromEnv, loadEnv, resolveNetwork, topupOnDevnet }
 // `claim`/`vest` as the beneficiary, e.g. `MNEMONIC="..." just claim <tx>`.
 //
 //   npx tsx src/cli.ts                         # status + this wallet's address
-//   npx tsx src/cli.ts fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]
+//   npx tsx src/cli.ts fund <beneficiary-addr> <quantity> <deadline-min> [vesting-min] [grace-min] [--asset <policyId.assetNameHex>]
+//                                              # reward in lovelace, or in the token given by --asset
 //   npx tsx src/cli.ts claim <fund-tx> [output-index]
 //   npx tsx src/cli.ts vest <stream-tx>        # vesting Claim (beneficiary)
 //   npx tsx src/cli.ts cancel <stream-tx>      # vesting Cancel (funder)
 //   npx tsx src/cli.ts reclaim <fund-tx>       # expired allocations (funder)
 //   npx tsx src/cli.ts deploy [--force]        # reference scripts → ../deployed.json
+//   npx tsx src/cli.ts mint-test-token <name> <quantity>  # a test token under this wallet's key
 
 const MINUTE = 60_000;
 
@@ -52,7 +62,7 @@ async function connect() {
   }
   // Lower bounds trail the tip on a public network (see PUBLIC_NETWORK_LAG_MS).
   const lagMs = env.provider.kind === "yaci" ? 0 : PUBLIC_NETWORK_LAG_MS;
-  return { ...ctx, address, lagMs };
+  return { ...ctx, env, address, lagMs };
 }
 
 async function submit(built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }) {
@@ -86,28 +96,61 @@ async function status(): Promise<void> {
   console.log(`Wallet:             ${await wallet.getChangeAddress()}`);
   console.log(`Allocation address: ${contract.allocationAddress}`);
   console.log(`Stream address:     ${contract.streamAddress}`);
+  console.log(`Protocol fee:       ${contract.fee.bps} bps of each reward asset on Claim → ${contract.fee.address}`);
 }
 
-async function fund(args: string[]): Promise<void> {
-  const [beneficiaryAddress, lovelace, deadlineMin, vestingMin, graceMin] = args;
-  if (!beneficiaryAddress || !lovelace || !deadlineMin) {
-    throw new Error("usage: fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]");
+/** `args` without `--name value`, and that value (undefined when absent). */
+function takeFlag(args: string[], name: string): [string[], string | undefined] {
+  const i = args.indexOf(name);
+  if (i < 0) return [args, undefined];
+  const value = args[i + 1];
+  if (value === undefined || value.startsWith("--")) throw new Error(`${name} needs a value`);
+  return [[...args.slice(0, i), ...args.slice(i + 2)], value];
+}
+
+/** `policyId.assetNameHex` (or the bare 56+ hex unit) as a bundle key; undefined for ada. */
+function parseAsset(text: string | undefined): Pick<VestedAsset, "policyId" | "assetName"> {
+  if (text === undefined || text === "" || text === "lovelace") return { policyId: "", assetName: "" };
+  const [policyId, assetName = ""] = text.includes(".") ? text.split(".") : [text.slice(0, 56), text.slice(56)];
+  if (!/^[0-9a-f]{56}$/.test(policyId!) || !/^([0-9a-f]{2}){0,32}$/.test(assetName)) {
+    throw new Error(`--asset must be <policyId>.<assetNameHex>, got "${text}"`);
   }
+  return { policyId: policyId!, assetName };
+}
+
+const describeBundle = (bundle: VestedAsset[]) =>
+  bundle
+    .map((a) =>
+      a.policyId === "" ? `${Number(a.total) / Number(ADA)} ADA` : `${a.total} ${a.policyId}.${a.assetName}`,
+    )
+    .join(" + ");
+
+async function fund(argv: string[]): Promise<void> {
+  const [args, assetFlag] = takeFlag(argv, "--asset");
+  const [beneficiaryAddress, quantity, deadlineMin, vestingMin, graceMin] = args;
+  if (!beneficiaryAddress || !quantity || !deadlineMin) {
+    throw new Error(
+      "usage: fund <beneficiary-addr> <quantity> <deadline-min> [vesting-min] [grace-min] [--asset <policyId.assetNameHex>]",
+    );
+  }
+  if (!/^[1-9][0-9]*$/.test(quantity)) throw new Error("quantity must be a positive integer");
   const { contract, address } = await connect();
   const now = Date.now();
-  const built = await contract.fund([
-    {
-      campaignId: Buffer.from("vestdrop-cli").toString("hex"),
-      funder: keyCredentialOf(address),
-      beneficiary: keyCredentialOf(beneficiaryAddress),
-      amount: BigInt(lovelace),
-      vestingDuration: int(vestingMin, "vesting-min", 60) * MINUTE,
-      recoveryGrace: int(graceMin, "grace-min", 24 * 60) * MINUTE,
-      claimDeadline: now + int(deadlineMin, "deadline-min") * MINUTE,
-    },
-  ]);
+  const allocation = {
+    campaignId: Buffer.from("vestdrop-cli").toString("hex"),
+    funder: keyCredentialOf(address),
+    beneficiary: keyCredentialOf(beneficiaryAddress),
+    reward: [{ ...parseAsset(assetFlag), total: BigInt(quantity) }],
+    vestingDuration: int(vestingMin, "vesting-min", 60) * MINUTE,
+    recoveryGrace: int(graceMin, "grace-min", 24 * 60) * MINUTE,
+    claimDeadline: now + int(deadlineMin, "deadline-min") * MINUTE,
+  };
+  const built = await contract.fund([allocation]);
   const txHash = await submit(built);
-  console.log(`Allocation of ${Number(BigInt(lovelace)) / Number(ADA)} ADA funded.`);
+  const locked = contract.allocationValue(allocation);
+  console.log(`Allocation of ${describeBundle(allocation.reward)} funded.`);
+  console.log(`  fee on claim: ${describeBundle(feesOf(allocation.reward, contract.fee.bps)) || "none"}`);
+  console.log(`  locked: ${Object.entries(locked).map(([u, q]) => `${q} ${u}`).join(", ")}`);
   console.log(`  tx: ${txHash}`);
   console.log(`The beneficiary claims it with: claim ${txHash}`);
 }
@@ -209,7 +252,11 @@ async function deploy(args: string[]): Promise<void> {
         hash: allocationHash,
         address: contract.allocationAddress,
         ref: ref("reward_allocation"),
-        parameters: { vesting_script: VESTING_SCRIPT_HASH },
+        parameters: {
+          vesting_script: VESTING_SCRIPT_HASH,
+          fee_address: contract.fee.address,
+          fee_bps: contract.fee.bps,
+        },
       },
       linear_vesting: {
         hash: VESTING_SCRIPT_HASH,
@@ -226,6 +273,35 @@ async function deploy(args: string[]): Promise<void> {
   console.log(`Wrote ${DEPLOYED_JSON}`);
 }
 
+/**
+ * Mint `quantity` of a test token named `name` under a policy that only this
+ * wallet's key can sign (a native script), to this wallet. For trying token
+ * rewards on a devnet or a testnet.
+ */
+async function mintTestToken(args: string[]): Promise<void> {
+  const [name, quantity] = args;
+  if (!name || !quantity || !/^[1-9][0-9]*$/.test(quantity)) {
+    throw new Error("usage: mint-test-token <name> <quantity>");
+  }
+  const { address, wallet, provider, env } = await connect();
+  const keyHash = keyCredentialOf(address).hash;
+  const policy: NativeScript = { type: "sig", keyHash };
+  const policyId = resolveNativeScriptHash(policy);
+  const assetName = stringToHex(name);
+  const builder = new TxBuilder({ network: await resolveNetwork(env, provider), provider });
+  const built = await builder.build(
+    [
+      mint.native({ script: policy, assets: { [assetName]: BigInt(quantity) } }),
+      guard.pubKey({ keyHash }),
+    ],
+    { payer: wallet },
+  );
+  const txHash = await submit(built);
+  console.log(`Minted ${quantity} ${name}. tx: ${txHash}`);
+  console.log(`  asset: ${policyId}.${assetName}`);
+  console.log(`Fund it with: fund <beneficiary-addr> <quantity> <deadline-min> --asset ${policyId}.${assetName}`);
+}
+
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   status: () => status(),
   fund,
@@ -234,6 +310,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   cancel,
   reclaim,
   deploy,
+  "mint-test-token": mintTestToken,
 };
 
 async function main(): Promise<void> {

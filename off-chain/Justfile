@@ -34,8 +34,14 @@ dev: _install
 # the beneficiary for claim/vest, e.g. `MNEMONIC="..." just claim <tx>`.
 
 # Lock one allocation for <beneficiary> (address), claimable for <deadline-min>.
-fund beneficiary lovelace deadline_min vesting_min="60" grace_min="1440": _install
-    npx tsx src/cli.ts fund {{beneficiary}} {{lovelace}} {{deadline_min}} {{vesting_min}} {{grace_min}}
+# The reward is <quantity> lovelace, or of <asset> (`<policyId>.<assetNameHex>`).
+# Fund also locks the 0.25 % Claim fee and a min-ada deposit.
+fund beneficiary quantity deadline_min vesting_min="60" grace_min="1440" asset="": _install
+    npx tsx src/cli.ts fund {{beneficiary}} {{quantity}} {{deadline_min}} {{vesting_min}} {{grace_min}} {{ if asset == "" { "" } else { "--asset " + asset } }}
+
+# Mint <quantity> of a test token <name> to this wallet (policy: its key).
+mint-test-token name quantity: _install
+    npx tsx src/cli.ts mint-test-token {{name}} {{quantity}}
 
 # Turn the allocation of <fund_tx> into a vesting stream (beneficiary).
 claim fund_tx: _install
