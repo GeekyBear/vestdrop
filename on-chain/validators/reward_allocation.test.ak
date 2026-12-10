@@ -3,6 +3,8 @@
 //// happy paths. Times are POSIX ms.
 
 use aiken/builtin
+use aiken/cbor
+use aiken/fuzz
 use aiken/interval
 use cardano/address.{
   Address, Credential, Inline, Script, VerificationKey, from_script,
@@ -624,4 +626,83 @@ test claim_with_range_entirely_after_deadline() fail {
     validity_range: interval.between(deadline + 1, deadline + 1),
   }
   run(Claim, tx)
+}
+
+// ------------------------------------------------------- shared vectors --
+// The same datums and CBOR are asserted off-chain in
+// off-chain/src/allocation.test.ts (VECTOR_ALLOCATION_CBOR, VECTOR_STREAM_CBOR):
+// a change in either encoding breaks both sides.
+
+fn vector_allocation() -> AllocationDatum {
+  AllocationDatum { ..allocation(), beneficiary: Script(dao_hash) }
+}
+
+test vector_allocation_datum_cbor() {
+  cbor.serialise(vector_allocation()) == #"d8799f4a63616d706169676e2d31d8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ffd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ff1a009896801a000186a019c3501a000f4240ff"
+}
+
+test vector_stream_datum_cbor() {
+  cbor.serialise(stream_datum(vector_allocation(), hi)) == #"d8799fd87a9f581cd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0ffd8799f581cf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0ff9fd8799f40401a00989680ffff1a000dbba01a000f42401a00100590ff"
+}
+
+// ------------------------------------------------------------ properties --
+// A5 start window and B2 lower bound, over the whole range rather than at the
+// edges only. `fail` on a property means it must fail for every sample.
+
+fn starts_in_window() -> Fuzzer<Int> {
+  fuzz.int_between(hi, deadline)
+}
+
+fn backdated_times() -> Fuzzer<Int> {
+  fuzz.int_between(0, hi - 1)
+}
+
+fn times_after_deadline() -> Fuzzer<Int> {
+  fuzz.int_between(deadline + 1, deadline + 10_000_000)
+}
+
+fn times_until_deadline() -> Fuzzer<Int> {
+  fuzz.int_between(0, deadline)
+}
+
+test prop_claim_ok_for_any_start_in_window(s via starts_in_window()) {
+  run(Claim, claim_tx(allocation(), [stream_output(allocation(), s)]))
+}
+
+test prop_claim_backdated_start(s via backdated_times()) fail {
+  run(Claim, claim_tx(allocation(), [stream_output(allocation(), s)]))
+}
+
+test prop_claim_start_after_deadline(s via times_after_deadline()) fail {
+  run(Claim, claim_tx(allocation(), [stream_output(allocation(), s)]))
+}
+
+test prop_claim_any_upper_bound_after_deadline(
+  h via times_after_deadline(),
+) fail {
+  let tx = Transaction {
+    ..claim_tx(allocation(), [stream_output(allocation(), h)]),
+    validity_range: interval.between(lo, h),
+  }
+  run(Claim, tx)
+}
+
+test prop_reclaim_ok_after_deadline(l via times_after_deadline()) {
+  run(
+    Reclaim,
+    Transaction {
+      ..reclaim_tx(allocation()),
+      validity_range: interval.after(l),
+    },
+  )
+}
+
+test prop_reclaim_not_until_deadline(l via times_until_deadline()) fail {
+  run(
+    Reclaim,
+    Transaction {
+      ..reclaim_tx(allocation()),
+      validity_range: interval.after(l),
+    },
+  )
 }
