@@ -177,6 +177,20 @@ wall-clock time.
 | Validity | Lower bound `> claim_deadline`. |
 | Signers / withdrawals | The funder's key, or a withdraw-0 of its script. |
 
+### Batch size
+
+Fund and Reclaim take many allocations per transaction; Claim takes one (A2).
+Measured on a Yaci devnet (`off-chain/src/allocation.integration.test.ts`):
+
+| Transaction | Cost per allocation | Binding limit | Documented maximum |
+|---|---|---|---|
+| Fund | ~147 bytes (output + inline datum) | 16 384-byte transaction size: ~110 fit | 100 |
+| Reclaim | ~54 bytes, ~45 k memory, ~15 M steps | transaction size (~250); memory would allow ~300 | 100 (one Fund's worth) |
+
+The maximum of 100 leaves room for the funder's fee inputs. A larger campaign
+is funded in several transactions; the builder refuses a transaction over the
+size limit before anything is signed.
+
 ### Vesting Claim and Cancel
 
 Built with `claimParts` / `cancelParts` from `@contracts-library/meshjs`
