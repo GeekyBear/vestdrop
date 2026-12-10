@@ -7,6 +7,7 @@ import {
   type Credential,
   hasBundledBlueprint,
   keyCredentialOf,
+  PUBLIC_NETWORK_LAG_MS,
   RewardAllocationContract,
 } from "vestdrop-off-chain";
 
@@ -15,13 +16,8 @@ declare const __CARDANO_NETWORK__: "preview" | "preprod" | "mainnet";
 export const NETWORK = __CARDANO_NETWORK__;
 export const NETWORK_ID = NETWORK === "mainnet" ? 1 : 0;
 
-/**
- * Lower bounds (vesting Claim and Cancel) are taken this far before the chain
- * tip's time. On preview, Demeter's indexer was seen ~6 s ahead of the node
- * that takes submissions, which refused a lower bound at the indexer's tip
- * (OutsideValidityIntervalUTxO).
- */
-export const LOWER_BOUND_LAG_MS = 30_000;
+/** Lower bounds (vesting Claim, Cancel, Reclaim) trail the chain tip by this much. */
+export const LOWER_BOUND_LAG_MS = PUBLIC_NETWORK_LAG_MS;
 
 /**
  * Actions whose lower bound must be past a datum time (Withdraw after

@@ -384,7 +384,7 @@ export function App() {
                     busy={busy}
                     locked={locked}
                     onReclaim={(utxos) =>
-                      run("reclaim-all", `Reclaim ${utxos.length}`, () => session.contract.reclaim(utxos))
+                      run("reclaim-all", `Reclaim ${utxos.length}`, () => session.contract.reclaim(utxos, { lagMs: LOWER_BOUND_LAG_MS }))
                     }
                   />
                 </div>
@@ -421,7 +421,7 @@ export function App() {
                               {expired ? (
                                 <button
                                   disabled={locked}
-                                  onClick={() => run(key, "Reclaim", () => session.contract.reclaim([a.utxo]))}
+                                  onClick={() => run(key, "Reclaim", () => session.contract.reclaim([a.utxo], { lagMs: LOWER_BOUND_LAG_MS }))}
                                 >
                                   {busy === key ? "Signing…" : "Reclaim"}
                                 </button>
