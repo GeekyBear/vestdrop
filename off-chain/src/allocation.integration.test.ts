@@ -31,6 +31,7 @@ const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim()
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
 
 const ADA = 1_000_000n;
+const MAX_BATCH = 100;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitUntil = async (time: number) => {
   while (Date.now() < time) await wait(Math.min(1000, time - Date.now()));
@@ -191,6 +192,95 @@ type Party = { wallet: MeshWallet; address: string; contract: RewardAllocationCo
     const cancelHash = await submit(await funder.contract.cancelStream(continuation!));
     expect(await funder.contract.streamOf(cancelHash)).toBeUndefined();
   }, 240_000);
+
+  it("runs a three-beneficiary campaign: one claims and vests in steps, the rest is reclaimed", async () => {
+    const others = [await party(), await party()];
+    const beneficiaries = [beneficiary, ...others];
+    const vestingDuration = 30_000;
+    const allTerms: AllocationDatum[] = beneficiaries.map((b, i) => ({
+      campaignId: "ca3a",
+      funder: keyCredentialOf(funder.address),
+      beneficiary: keyCredentialOf(b.address),
+      amount: BigInt(10 + i) * ADA,
+      vestingDuration,
+      recoveryGrace: 10_000,
+      claimDeadline: Date.now() + 60_000,
+    }));
+
+    // Fund: one transaction, one allocation output per beneficiary.
+    const fundHash = await submit(await funder.contract.fund(allTerms));
+    const allocations = await funder.contract.allocationsOf(fundHash);
+    expect(allocations.map(allocationDatumOf)).toEqual(allTerms);
+    expect(allocations.map(lovelaceOf)).toEqual(allTerms.map((t) => t.amount));
+
+    // Only its own beneficiary can claim an allocation (A1): the second
+    // beneficiary cannot take the first one's. The transaction builds (the
+    // datum's beneficiary is a required signer, and script evaluation does
+    // not check signatures), but its key cannot sign it: refused at the
+    // latest when the node misses that witness.
+    const stolen = async () => {
+      const { tx } = await others[0]!.contract.claim(allocations[0]!, { ttlMs: 15_000 });
+      await tx.sign();
+      await tx.submit();
+    };
+    await expect(stolen()).rejects.toThrow();
+    expect(await funder.contract.allocationsOf(fundHash)).toHaveLength(3);
+
+    // The first beneficiary claims.
+    const { tx: claimTx, stream } = await beneficiary.contract.claim(allocations[0]!, { ttlMs: 15_000 });
+    let streamUtxo = await beneficiary.contract.streamOf(await submit(claimTx));
+    expect(streamUtxo).toBeDefined();
+    expect(lovelaceOf(streamUtxo!)).toBe(allTerms[0]!.amount);
+
+    // Vesting pays progressively: what is left shrinks at each withdrawal,
+    // and the last one, after end_time, empties the stream.
+    const remaining: bigint[] = [];
+    for (const at of [vestingDuration / 3, (2 * vestingDuration) / 3]) {
+      await waitUntil(stream.startTime + at + 2_000);
+      const hash = await submit(await beneficiary.contract.claimStream(streamUtxo!));
+      streamUtxo = await beneficiary.contract.streamOf(hash);
+      expect(streamUtxo).toBeDefined();
+      expect(vestingDatumOf(streamUtxo!)).toEqual(stream);
+      remaining.push(lovelaceOf(streamUtxo!));
+    }
+    expect(remaining[0]).toBeLessThan(allTerms[0]!.amount);
+    expect(remaining[1]).toBeLessThan(remaining[0]!);
+    expect(remaining[1]).toBeGreaterThan(0n);
+    await waitUntil(stream.endTime + 2_000);
+    const lastHash = await submit(await beneficiary.contract.claimStream(streamUtxo!));
+    expect(await beneficiary.contract.streamOf(lastHash)).toBeUndefined();
+
+    // The other two never claim: after the deadline the funder takes both
+    // back in one transaction.
+    await waitUntil(allTerms[0]!.claimDeadline + 3_000);
+    const unclaimed = allocations.slice(1);
+    const reclaimHash = await submit(await funder.contract.reclaim(unclaimed));
+    expect(await funder.contract.allocationsOf(fundHash)).toHaveLength(0);
+    expect(await funder.contract.allocationsOf(reclaimHash)).toHaveLength(0);
+  }, 300_000);
+
+  it(`funds and reclaims a batch of ${MAX_BATCH} allocations, one transaction each`, async () => {
+    // The documented batch size (spec: Batch size). A Fund output costs ~147
+    // bytes, so about 110 fit in 16 384; 100 leaves room for the funder's
+    // inputs. Reclaim is cheaper per allocation (~54 bytes, ~45k memory).
+    const claimDeadline = Date.now() + 20_000;
+    const batch: AllocationDatum[] = Array.from({ length: MAX_BATCH }, (_, i) => ({
+      campaignId: "ba7c",
+      funder: keyCredentialOf(funder.address),
+      beneficiary: { kind: "key", hash: i.toString(16).padStart(56, "0") },
+      amount: 2n * ADA,
+      vestingDuration: 60_000,
+      recoveryGrace: 60_000,
+      claimDeadline,
+    }));
+    const fundHash = await submit(await funder.contract.fund(batch));
+    const allocations = await funder.contract.allocationsOf(fundHash);
+    expect(allocations).toHaveLength(MAX_BATCH);
+
+    await waitUntil(claimDeadline + 3_000);
+    await submit(await funder.contract.reclaim(allocations));
+    expect(await funder.contract.allocationsOf(fundHash)).toHaveLength(0);
+  }, 180_000);
 
   it("lets the funder reclaim an expired allocation, and not before", async () => {
     const terms: AllocationDatum = {
