@@ -46,18 +46,22 @@ pub type AllocationRedeemer {
 
 validator reward_allocation(vesting_script: ScriptHash) {
   spend(
-    _datum: Option<AllocationDatum>,
+    datum: Option<AllocationDatum>,
     redeemer: AllocationRedeemer,
     own_ref: OutputReference,
     self: Transaction,
   ) {
-    // The spent input must carry an inline datum that decodes to
-    // `AllocationDatum` (a datum hash is rejected, for both redeemers).
-    expect Some(own_input) = find_input(self.inputs, own_ref)
-    expect InlineDatum(raw) = own_input.output.datum
-    expect d: AllocationDatum = raw
+    // The spent input must carry a datum, inline or by hash (the ledger then
+    // requires its preimage), that decodes to `AllocationDatum`; the handler
+    // decodes it at the validator boundary. Nothing here depends on the datum
+    // being inline, so a hash never locks the allocation for good.
+    expect Some(d) = datum
     when redeemer is {
-      Claim -> claim(d, vesting_script, own_input.output.address, self)
+      Claim -> {
+        expect Some(own_input) = find_input(self.inputs, own_ref)
+        claim(d, vesting_script, own_input.output.address, self)
+      }
+      // No lookup of the own input: reclaiming N allocations stays linear.
       Reclaim -> reclaim(d, self)
     }
   }
@@ -127,9 +131,7 @@ fn claim(
 fn continues_spent_stream(o: Output, inputs: List<Input>) -> Bool {
   list.any(
     inputs,
-    fn(i: Input) {
-      i.output.address == o.address && i.output.datum == o.datum
-    },
+    fn(i: Input) { i.output.address == o.address && i.output.datum == o.datum },
   )
 }
 

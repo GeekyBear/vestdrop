@@ -12,7 +12,7 @@ use cardano/address.{
 use cardano/assets.{add, from_lovelace}
 use cardano/transaction.{
   DatumHash, InlineDatum, Input, NoDatum, Output, OutputReference, Transaction,
-  placeholder,
+  find_input, placeholder,
 }
 use contracts_library/vesting/types.{VestedAsset, VestingDatum}
 use reward_allocation.{AllocationDatum, Claim, Reclaim}
@@ -140,14 +140,28 @@ fn ok_claim_tx() -> Transaction {
   claim_tx(allocation(), [stream_output(allocation(), hi)])
 }
 
+/// Runs the handler as the ledger would: the datum argument is the spent
+/// input's inline datum, or `None` if it has none or it does not decode.
 fn run(redeemer, tx: Transaction) -> Bool {
   reward_allocation.reward_allocation.spend(
     vesting_hash,
-    None,
+    own_datum(tx),
     redeemer,
     own_ref(),
     tx,
   )
+}
+
+fn own_datum(tx: Transaction) -> Option<AllocationDatum> {
+  when find_input(tx.inputs, own_ref()) is {
+    Some(Input { output: Output { datum: InlineDatum(raw), .. }, .. }) ->
+      if raw is d: AllocationDatum {
+        Some(d)
+      } else {
+        None
+      }
+    _ -> None
+  }
 }
 
 fn reclaim_tx(d: AllocationDatum) -> Transaction {
@@ -455,7 +469,10 @@ test claim_output_reused_as_vesting_continuation() fail {
   // tx, and its single continuation is also offered as the A5 stream. The
   // allocation's amount would leave unvested.
   let d = allocation()
-  let existing = Input { output_reference: ref(7), output: stream_output(d, hi) }
+  let existing = Input {
+    output_reference: ref(7),
+    output: stream_output(d, hi),
+  }
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), existing],
@@ -469,7 +486,10 @@ test claim_second_identical_stream_next_to_spent_one() fail {
   // design: no output whose datum matches a spent stream counts for A5, even
   // if there are enough of them. Such a claim must wait or use another start.
   let d = allocation()
-  let existing = Input { output_reference: ref(7), output: stream_output(d, hi) }
+  let existing = Input {
+    output_reference: ref(7),
+    output: stream_output(d, hi),
+  }
   let tx = Transaction {
     ..ok_claim_tx(),
     inputs: [allocation_input(0, d), existing],
@@ -517,7 +537,8 @@ test claim_ok_alongside_vesting_claim() {
 
 // --------------------------------------------------- datum (both actions) --
 
-test claim_input_with_datum_hash() fail {
+test claim_ok_input_with_datum_hash() {
+  // A datum hash is accepted: the ledger supplies the preimage as `datum`.
   let input = allocation_input(0, allocation())
   let tx = Transaction {
     ..ok_claim_tx(),
@@ -542,23 +563,22 @@ test claim_input_with_datum_hash() fail {
   )
 }
 
-test reclaim_input_with_foreign_datum() fail {
+test spend_without_datum() fail {
+  // An input without a datum cannot be spent (`datum` is `None`). A datum
+  // that does not decode to `AllocationDatum` fails earlier, when the handler
+  // decodes its argument, which a direct call in a test does not exercise.
   let input = allocation_input(0, allocation())
   let tx = Transaction {
     ..reclaim_tx(allocation()),
     inputs: [
-      Input {
-        ..input,
-        output: Output { ..input.output, datum: InlineDatum(as_data(42)) },
-      },
+      Input { ..input, output: Output { ..input.output, datum: NoDatum } },
     ],
   }
   run(Reclaim, tx)
 }
 
-test reclaim_input_with_datum_hash() fail {
-  // Current rule: an allocation locked with a datum hash cannot be spent at
-  // all, not even reclaimed by its funder (the Fund builder must use inline).
+test reclaim_ok_input_with_datum_hash() {
+  // An allocation locked with a datum hash can still be reclaimed.
   let input = allocation_input(0, allocation())
   let tx = Transaction {
     ..reclaim_tx(allocation()),

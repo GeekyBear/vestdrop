@@ -55,7 +55,7 @@ Parameter:
   `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1`, which
   `linear_vesting` in `blueprint/plutus.json` must also have.
 
-Datum (inline):
+Datum (inline, or by hash with the preimage in the witness set):
 
 ```aiken
 pub type AllocationDatum {
@@ -78,8 +78,10 @@ pub type AllocationRedeemer {
 }
 ```
 
-A spend whose input has no inline datum that decodes to `AllocationDatum`
-fails (both redeemers).
+A spend whose input has no datum, or a datum that does not decode to
+`AllocationDatum`, fails (both redeemers). Inline and hashed datums are both
+accepted: no rule depends on the allocation's datum being inline (the stream's
+must be, A5), so a datum hash never locks an allocation for good.
 
 #### `Claim` rules
 
@@ -141,7 +143,8 @@ why `reward_allocation` enforces A5.
 | Scripts | None run. |
 
 Fund is not validated on-chain. The off-chain builder must:
-- use an inline datum (a datum hash or no datum makes the UTxO unspendable);
+- use an inline datum (a datum hash is accepted on-chain, but then every
+  spend must supply the preimage; no datum makes the UTxO unspendable);
 - set `amount > 0`, `vesting_duration > 0`, `recovery_grace > 0`, and
   `claim_deadline` in the future;
 - lock exactly `amount` lovelace, with `amount` at least the min-ada of the
