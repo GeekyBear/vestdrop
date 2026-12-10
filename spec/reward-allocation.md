@@ -273,4 +273,6 @@ against the stream UTxO, exactly as in ContractsLibrary.
 - Library: `input-output-hk/contracts-library-aiken` v0.2.0
   (`contracts_library/vesting/types`, `contracts_library/authorization`).
 - Transactions: `off-chain/` (MeshJS, `@contracts-library/meshjs` 0.2.0).
+- Frontend: `frontend/` (lists allocations with their funding transaction, per
+  the threat model above).
 - Compiled validators: `blueprint/plutus.json`.

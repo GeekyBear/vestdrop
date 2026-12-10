@@ -10,6 +10,7 @@ vestdrop/
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
 ├── on-chain/                   # Aiken
 ├── off-chain/                  # MeshJS (TypeScript)
+├── frontend/                   # Vite + React dApp (CIP-30 wallet)
 ├── devnet/                     # Yaci DevKit (TypeScript)
 ├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
 ├── spec/                       # Protocol specification (plain Markdown)
@@ -47,6 +48,16 @@ The `off-chain/` directory contains the transaction building and submission logi
 just build-off-chain
 just test-off-chain
 ```
+
+## Frontend: Vite + React
+
+The `frontend/` directory is a browser dApp for funders and beneficiaries on the network in `.env` (preview). Put a Demeter key in `frontend/.env.local` (see `frontend/.env.example`), then:
+
+```bash
+just -f frontend/Justfile dev   # http://localhost:5173
+```
+
+See [`frontend/README.md`](frontend/README.md).
 
 ## Devnet: Yaci DevKit
 
