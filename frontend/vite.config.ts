@@ -1,35 +1,31 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { nodePolyfills } from "vite-plugin-node-polyfills";
+import { resolveNetwork, resolveUpstream } from "./src/provider";
 
-// The browser never sees the Demeter key: it calls /blockfrost on this server,
-// which forwards to Demeter's Blockfrost-compatible API with the key in the
-// hostname. Same proxy for `vite` (dev) and `vite preview` (built bundle).
+// The browser never sees the provider key: it calls /blockfrost on this server,
+// which forwards to a Blockfrost-compatible API (blockfrost.io or Demeter, see
+// src/provider.ts). Same proxy for `vite` (dev) and `vite preview` (built bundle).
 //
 // CARDANO_NETWORK comes from the shared root .env (the connection seam);
-// DEMETER_API_KEY from frontend/.env.local (gitignored), or the environment.
+// BLOCKFROST_PROJECT_ID or DEMETER_API_KEY from frontend/.env.local
+// (gitignored), or the environment.
 // A CIP-30 browser wallet cannot reach a local devnet, so INDEXER_URL is not
 // used here: this frontend always targets the public network.
 
-const NETWORKS = ["preview", "preprod", "mainnet"] as const;
-type Network = (typeof NETWORKS)[number];
-
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, "..", ""), ...loadEnv(mode, ".", ""), ...process.env };
-  const requested = (env.CARDANO_NETWORK ?? "preprod").trim();
-  const network: Network = (NETWORKS as readonly string[]).includes(requested)
-    ? (requested as Network)
-    : "preprod";
-  const apiKey = (env.DEMETER_API_KEY ?? "").trim();
-  if (!apiKey) {
+  const network = resolveNetwork(env.CARDANO_NETWORK);
+  const upstream = resolveUpstream(env, network);
+  if (!upstream.source) {
     console.warn(
-      "\n  DEMETER_API_KEY is not set (frontend/.env.local): chain queries will fail.\n",
+      "\n  Neither BLOCKFROST_PROJECT_ID nor DEMETER_API_KEY is set (frontend/.env.local): chain queries will fail.\n",
     );
   }
-  const target = `https://${apiKey || "missing-key"}.cardano-${network}.blockfrost-m1.demeter.run`;
   const proxy = {
     "/blockfrost": {
-      target,
+      target: upstream.target,
+      headers: upstream.headers,
       changeOrigin: true,
       rewrite: (path: string) => path.replace(/^\/blockfrost/, "/api/v0"),
     },
