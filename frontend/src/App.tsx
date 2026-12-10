@@ -21,6 +21,7 @@ import {
   decodeStreams,
   formatAda,
   hexToUtf8,
+  formatReward,
   isUnderfunded,
   lovelaceOf,
   refOf,
@@ -310,8 +311,8 @@ export function App() {
                           <tr key={key}>
                             <td>{hexToUtf8(a.datum.campaignId) || <span className="muted">—</span>}</td>
                             <td className="num">
-                              {formatAda(a.datum.amount)} ₳
-                              {isUnderfunded(a) && <span className="warn" title={`Holds only ${formatAda(lovelaceOf(a.utxo))} ₳: you pay the difference`}> !</span>}
+                              {formatReward(a.datum.reward)}
+                              {isUnderfunded(a) && <span className="warn" title={`Holds less than its reward (${formatAda(lovelaceOf(a.utxo))} ₳): you pay the difference`}> !</span>}
                             </td>
                             <td>{fmtDur(a.datum.vestingDuration)}</td>
                             <td>
@@ -412,7 +413,7 @@ export function App() {
                             <td>
                               <code title={a.datum.beneficiary.hash}>{short(a.datum.beneficiary.hash, 8, 4)}</code>
                             </td>
-                            <td className="num">{formatAda(a.datum.amount)} ₳</td>
+                            <td className="num">{formatReward(a.datum.reward)}</td>
                             <td>
                               {when(a.datum.claimDeadline)}
                               <div className="muted small">{relative(a.datum.claimDeadline, now)}</div>

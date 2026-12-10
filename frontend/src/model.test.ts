@@ -8,6 +8,8 @@ import {
   decodeAllocations,
   decodeStreams,
   formatAda,
+  formatReward,
+  isUnderfunded,
   hexToUtf8,
   parseAda,
   parseBeneficiaries,
@@ -23,7 +25,7 @@ const alloc = (over: Partial<AllocationDatum> = {}): AllocationDatum => ({
   campaignId: utf8ToHex("test"),
   funder: OTHER,
   beneficiary: ME,
-  amount: 10_000_000n,
+  reward: [{ policyId: "", assetName: "", total: 10_000_000n }],
   vestingDuration: 1_000,
   recoveryGrace: 1_000,
   claimDeadline: 5_000,
@@ -103,5 +105,31 @@ describe("units", () => {
       { address: "addr_test1b", amount: 2_500_000n },
     ]);
     expect(() => parseBeneficiaries("addr_test1a")).toThrow(/Line 1/);
+  });
+});
+
+describe("reward bundles", () => {
+  const TOKEN = { policyId: "cc".repeat(28), assetName: utf8ToHex("REWARD"), total: 1_000n };
+  const ADA_10 = { policyId: "", assetName: "", total: 10_000_000n };
+
+  it("formats ada and named tokens", () => {
+    expect(formatReward([ADA_10, TOKEN])).toBe(`${formatAda(10_000_000n)} ₳ + 1000 REWARD`);
+    expect(formatReward([{ ...TOKEN, assetName: "00ff" }])).toBe("1000 cccccccc…00ff");
+  });
+
+  it("flags an allocation short of any reward asset", () => {
+    const datum = alloc({ reward: [ADA_10, TOKEN] });
+    const held = (tokens: bigint): UTxO => ({
+      ...utxo(0, 12_000_000n),
+      output: {
+        address: "addr_test1",
+        amount: [
+          { unit: "lovelace", quantity: "12000000" },
+          { unit: TOKEN.policyId + TOKEN.assetName, quantity: tokens.toString() },
+        ],
+      },
+    });
+    expect(isUnderfunded({ utxo: held(1_000n), datum })).toBe(false);
+    expect(isUnderfunded({ utxo: held(999n), datum })).toBe(true);
   });
 });
