@@ -1,0 +1,50 @@
+# frontend — vestdrop dApp
+
+A browser app for reward campaigns on the public network set by
+`CARDANO_NETWORK` in the root `.env` (preview by default). Connect a CIP-30
+wallet (Lace, Eternl, …) switched to that network.
+
+- **New campaign** (funder): one `address ada` per line, a claim deadline, a
+  vesting duration and a recovery grace. Builds a Fund transaction with
+  `RewardAllocationContract.fund`.
+- **My rewards** (beneficiary): allocations to this wallet's key credential,
+  with a **Claim** button until the deadline, and the vesting streams paying
+  it, with **Withdraw** (vesting `Claim`).
+- **Funded by me** (funder): unclaimed allocations, with **Reclaim** after the
+  deadline, and the streams created from them, with **Recover** (vesting
+  `Cancel`) after their recovery time.
+
+Everything goes through the off-chain library (`vestdrop-off-chain`, linked
+from `../off-chain`); the wallet is passed to it as a raw CIP-30 api.
+
+## Run
+
+```bash
+cp .env.example .env.local     # set DEMETER_API_KEY for CARDANO_NETWORK
+just -f frontend/Justfile dev  # http://localhost:5173, from the repo root
+```
+
+`just -f frontend/Justfile serve` builds and serves the production bundle on
+<http://localhost:4173>.
+
+## How it reaches the chain
+
+The browser calls `/blockfrost/...` on the Vite server, which forwards to
+Demeter's Blockfrost-compatible API with the key from `.env.local`. The key
+never reaches the bundle. A static host needs the same proxy (any reverse
+proxy or serverless function that maps `/blockfrost/*` to
+`https://<key>.cardano-<network>.blockfrost-m1.demeter.run/api/v0/*`).
+
+A browser wallet cannot reach a local devnet, so `INDEXER_URL` is ignored here.
+
+## What it shows, and what to trust
+
+Lists are built from every UTxO at the allocation address and at the shared
+linear vesting address, filtered by this wallet's payment key credential.
+Anyone can create an allocation with any campaign name (spec: threat model),
+so each row links to its funding transaction. Script credentials (multisig,
+DAO) are not supported by the UI; the library supports them.
+
+The stream's "Withdraw" amount is an estimate at the wall clock; the
+transaction computes it at the chain tip, which trails by up to a minute on
+preview.
