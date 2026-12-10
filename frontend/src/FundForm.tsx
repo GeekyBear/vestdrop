@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { type AllocationDatum, DEFAULT_MIN_AMOUNT, keyCredentialOf } from "vestdrop-off-chain";
+import { type AllocationDatum, keyCredentialOf } from "vestdrop-off-chain";
 
 import { NETWORK_ID, type Session } from "./chain";
 import { formatAda, parseBeneficiaries, utf8ToHex } from "./model";
@@ -85,14 +85,12 @@ export function FundForm(props: {
         }
         if (seen.has(beneficiary.hash)) throw new Error(`Line ${i + 1}: duplicate beneficiary`);
         seen.add(beneficiary.hash);
-        if (amount < DEFAULT_MIN_AMOUNT) {
-          throw new Error(`Line ${i + 1}: at least ${formatAda(DEFAULT_MIN_AMOUNT)} ₳ per allocation`);
-        }
+        if (amount <= 0n) throw new Error(`Line ${i + 1}: the reward must be positive`);
         return {
           campaignId: utf8ToHex(campaign.trim()),
           funder,
           beneficiary,
-          amount,
+          reward: [{ policyId: "", assetName: "", total: amount }],
           vestingDuration,
           recoveryGrace,
           claimDeadline,
@@ -106,7 +104,7 @@ export function FundForm(props: {
   }, [campaign, list, deadline, vesting, vestingUnit, grace, graceUnit, props.session.credential]);
 
   const total =
-    "allocations" in parsed ? parsed.allocations.reduce((s, a) => s + a.amount, 0n) : 0n;
+    "allocations" in parsed ? parsed.allocations.reduce((s, a) => s + a.reward[0]!.total, 0n) : 0n;
 
   const addMe = () =>
     setList((l) => `${l.trim() ? `${l.trimEnd()}\n` : ""}${props.session.address} 5`);
@@ -115,7 +113,8 @@ export function FundForm(props: {
     <section className="card">
       <h2>New campaign</h2>
       <p className="muted small">
-        One allocation UTxO per beneficiary, holding exactly its reward. Each beneficiary claims
+        One allocation UTxO per beneficiary, holding its reward, the 0.25 % fee charged when it
+        is claimed, and a small deposit that covers the min-ada of the claim's outputs. Each beneficiary claims
         before the deadline, which starts a linear vesting stream. You can reclaim what is left
         unclaimed after the deadline, and recover a stream once its grace period after vesting
         ends.

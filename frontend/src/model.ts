@@ -8,6 +8,7 @@ import {
   type AllocationDatum,
   allocationDatumOf,
   type Credential,
+  type VestedAsset,
   vestingDatumOf,
 } from "vestdrop-off-chain";
 
@@ -96,8 +97,32 @@ export type AllocationPhase = "open" | "expired";
 export const allocationPhase = (d: AllocationDatum, now: number): AllocationPhase =>
   now < d.claimDeadline ? "open" : "expired";
 
-/** An allocation that holds less than `amount` needs the claimer to top it up (spec: threat model). */
-export const isUnderfunded = (a: Allocation): boolean => lovelaceOf(a.utxo) < a.datum.amount;
+const unitOf = (a: VestedAsset): string =>
+  a.policyId === "" && a.assetName === "" ? "lovelace" : a.policyId + a.assetName;
+
+export const quantityOf = (utxo: UTxO, a: VestedAsset): bigint =>
+  BigInt(utxo.output.amount.find((x) => x.unit === unitOf(a))?.quantity ?? "0");
+
+/**
+ * An allocation that holds less than its reward of some asset needs the
+ * claimer to top it up (spec: threat model). The fee and min-ada deposit are
+ * not checked here.
+ */
+export const isUnderfunded = (a: Allocation): boolean =>
+  a.datum.reward.some((r) => quantityOf(a.utxo, r) < r.total);
+
+/** A reward bundle for display: ada in ₳, tokens as quantity and name. */
+export function formatReward(reward: VestedAsset[]): string {
+  return reward
+    .map((a) => {
+      if (unitOf(a) === "lovelace") return `${formatAda(a.total)} ₳`;
+      const name = hexToUtf8(a.assetName);
+      // hexToUtf8 hands back the hex when the bytes are not UTF-8.
+      const printable = name !== "" && name !== a.assetName && /^[\x20-\x7e]+$/.test(name);
+      return `${a.total} ${printable ? name : `${a.policyId.slice(0, 8)}…${a.assetName.slice(0, 8)}`}`;
+    })
+    .join(" + ");
+}
 
 export interface StreamProgress {
   /** Ada total the schedule protects. */

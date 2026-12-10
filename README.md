@@ -119,7 +119,8 @@ browser. Details in [`frontend/README.md`](frontend/README.md).
 ```bash
 cp off-chain/.env.example off-chain/.env.local   # BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (preprod), and MNEMONIC (a test wallet)
 
-just -f off-chain/Justfile fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]
+just -f off-chain/Justfile mint-test-token <name> <quantity>   # optional: a test token to reward with
+just -f off-chain/Justfile fund <beneficiary-addr> <quantity> <deadline-min> [vesting-min] [grace-min] [policyId.assetNameHex]
 MNEMONIC="<beneficiary words>" just -f off-chain/Justfile claim <fund-tx>
 MNEMONIC="<beneficiary words>" just -f off-chain/Justfile vest <stream-tx>
 just -f off-chain/Justfile reclaim <fund-tx>     # funder, after the deadline

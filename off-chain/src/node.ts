@@ -10,6 +10,7 @@ import {
 } from "@meshsdk/core";
 
 import { RewardAllocationContract } from "./allocation.js";
+import { DEVNET_FEE } from "./protocol.js";
 
 // Node-only helpers: reading configuration from the environment and wiring up a
 // provider + wallet. Importing this in a browser bundle would pull in `node:fs`
@@ -196,6 +197,8 @@ export async function createRewardAllocationFromEnv(options: {
     provider,
     network: await resolveNetwork(env, provider),
     wallet,
+    // A devnet has no committed fee address (see DEVNET_FEE).
+    fee: env.provider.kind === "yaci" ? DEVNET_FEE : undefined,
   });
 
   return { contract, wallet, provider };
