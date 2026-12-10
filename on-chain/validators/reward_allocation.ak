@@ -33,7 +33,7 @@ pub type AllocationDatum {
   vesting_duration: Int,
   /// `recovery_time - end_time` of the stream, in ms.
   recovery_grace: Int,
-  /// Last moment a claim may be valid, in ms.
+  /// Claims must be included before it (exclusive upper bound), in ms.
   claim_deadline: Int,
 }
 

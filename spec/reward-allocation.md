@@ -65,7 +65,7 @@ pub type AllocationDatum {
   amount: Int,               // reward in lovelace
   vesting_duration: Int,     // ms, end_time - start_time of the stream
   recovery_grace: Int,       // ms, recovery_time - end_time of the stream
-  claim_deadline: Int,       // ms, last moment a claim may be valid
+  claim_deadline: Int,       // ms, claims must be included before it
 }
 ```
 
@@ -93,7 +93,12 @@ script), and `hi` the upper bound of the validity range.
   payment credential `own`. The count is by payment credential, not by full
   address, so allocations held at the same script under different stake
   credentials are counted together.
-- **A3 (deadline).** `hi` is finite and `hi <= claim_deadline`.
+- **A3 (deadline).** `hi` is finite and `hi <= claim_deadline`. The
+  ledger's upper bound is exclusive, so a claim is included strictly before
+  `claim_deadline`. With B2 (`lo > claim_deadline`, inclusive lower bound),
+  inclusion at exactly `claim_deadline` is neither a claim nor a reclaim: if
+  the deadline falls on a slot start, that whole slot is idle. The bound
+  inclusivity flags are not read; the checks hold for either.
 - **A4 (schedule sanity).** `amount > 0`, `vesting_duration > 0`,
   `recovery_grace > 0`.
 - **A5 (stream output).** Some transaction output `o` satisfies all of:
@@ -234,8 +239,16 @@ against the stream UTxO, exactly as in ContractsLibrary.
   `claim_deadline`. A stream is recovered by the funder after its
   `recovery_time`.
 - **Script authorizers.** A script credential is satisfied by the presence
-  of a withdrawal for it (see `contracts_library/authorization`). That
-  script must check the transaction it approves.
+  of a withdrawal for it (see `contracts_library/authorization`), of any
+  amount; one withdrawal satisfies every check for that credential in the
+  transaction. That script must check the transaction it approves, which
+  matters most for a script funder, since Reclaim constrains no output. Its
+  reward account must be registered and the script must have a `withdraw`
+  handler that can approve: otherwise it can never authorize, and a script
+  funder can neither Reclaim nor Cancel the stream. The Fund builder
+  (`RewardAllocationContract.fund`) refuses script authorizers whose reward
+  account the provider does not report as registered; it cannot check the
+  handler.
 - **Other validators requiring a vesting output.** A5 excludes only the
   `linear_vesting` continuation case. A third-party validator that also
   accepts "some output at the vesting address with datum X and at least
