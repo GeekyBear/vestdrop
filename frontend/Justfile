@@ -4,8 +4,8 @@
 # Consumes the off-chain library (vestdrop-off-chain, linked from ../off-chain,
 # which carries the bundled blueprint) and a CIP-30 browser wallet. Chain
 # queries and submission go through /blockfrost on the Vite server, which
-# proxies to Demeter with DEMETER_API_KEY from .env.local (see .env.example):
-# the key never reaches the browser. Network: CARDANO_NETWORK in ../.env.
+# proxies to blockfrost.io (BLOCKFROST_PROJECT_ID) or Demeter (DEMETER_API_KEY),
+# keys from .env.local (see .env.example): the key never reaches the browser. Network: CARDANO_NETWORK in ../.env.
 
 _install:
     @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi

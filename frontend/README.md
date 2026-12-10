@@ -20,8 +20,8 @@ from `../off-chain`); the wallet is passed to it as a raw CIP-30 api.
 ## Run
 
 ```bash
-cp .env.example .env.local     # set DEMETER_API_KEY for CARDANO_NETWORK
-just -f frontend/Justfile dev  # http://localhost:5173, from the repo root
+cp .env.example .env.local     # set BLOCKFROST_PROJECT_ID or DEMETER_API_KEY for CARDANO_NETWORK
+just frontend                  # from the repo root (= just -f frontend/Justfile dev), http://localhost:5173
 ```
 
 `just -f frontend/Justfile serve` builds and serves the production bundle on
@@ -29,11 +29,17 @@ just -f frontend/Justfile dev  # http://localhost:5173, from the repo root
 
 ## How it reaches the chain
 
-The browser calls `/blockfrost/...` on the Vite server, which forwards to
-Demeter's Blockfrost-compatible API with the key from `.env.local`. The key
-never reaches the bundle. A static host needs the same proxy (any reverse
-proxy or serverless function that maps `/blockfrost/*` to
-`https://<key>.cardano-<network>.blockfrost-m1.demeter.run/api/v0/*`).
+The browser calls `/blockfrost/...` on the Vite server, which forwards to a
+Blockfrost-compatible API with the key from `.env.local`
+([`src/provider.ts`](src/provider.ts)):
+
+| Key | Forwards to |
+|---|---|
+| `BLOCKFROST_PROJECT_ID` (wins if both are set) | `https://cardano-<network>.blockfrost.io/api/v0/*`, key in the `project_id` header |
+| `DEMETER_API_KEY` | `https://<key>.cardano-<network>.blockfrost-m1.demeter.run/api/v0/*` |
+
+The key never reaches the bundle. A static host needs the same proxy (any
+reverse proxy or serverless function that does this mapping).
 
 A browser wallet cannot reach a local devnet, so `INDEXER_URL` is ignored here.
 
