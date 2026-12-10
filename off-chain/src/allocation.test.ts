@@ -23,6 +23,7 @@ import {
   blueprintVestingHash,
   chainNow,
   claimAllocationParts,
+  continuationMinLovelace,
   depositFor,
   fundParts,
   minLovelaceFor,
@@ -412,6 +413,31 @@ describe("Reclaim parts", () => {
 describe("vesting datum decoding", () => {
   it("decodes the shared stream vector", () => {
     expect(vestingDatumFromCbor(VECTOR_STREAM_CBOR)).toEqual(streamDatumFor(VECTOR, VECTOR_START));
+  });
+});
+
+describe("vesting Claim continuation", () => {
+  const datum = streamDatumFor({ ...VECTOR, reward: [token(1_000_000n)] }, 0);
+  const halfway = (datum.startTime + datum.endTime) / 2;
+  const address = vestingScriptAddress(0);
+
+  it("needs more than the 1.5 ada claimParts defaults to for a token-only stream", () => {
+    const min = continuationMinLovelace(address, datum, halfway);
+    expect(min).toBeGreaterThan(1_500_000n);
+    expect(min).toBe(
+      minLovelaceFor(address, { [TOKEN_UNIT]: 500_000n }, vestingDatumToData(datum)),
+    );
+  });
+
+  it("sizes a stream with ada by its remaining bundle", () => {
+    const both = streamDatumFor({ ...VECTOR, reward: [ada(10_000_000n), token(1_000_000n)] }, 0);
+    expect(continuationMinLovelace(address, both, halfway)).toBe(
+      minLovelaceFor(
+        address,
+        { lovelace: 5_000_000n, [TOKEN_UNIT]: 500_000n },
+        vestingDatumToData(both),
+      ),
+    );
   });
 });
 

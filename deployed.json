@@ -1,20 +1,22 @@
 {
   "network": "preprod",
-  "deployedAt": "2026-12-10T19:54:54.825Z",
+  "deployedAt": "2026-12-10T22:37:51.474Z",
   "referenceLockAddress": "addr_test1wp8v2rexyjaxyppmaezyfz7fkwy059ewpde7l9xr4vhcp9qvrkvl0",
   "validators": {
     "reward_allocation": {
-      "hash": "585313fc3d2e331804265449af8bdd6b9e3cd3122a2805e18232bcb1",
-      "address": "addr_test1wpv9xylu85hrxxqyye2yntutm44eu0xnzg4zsp0psgetevglzd3ak",
-      "ref": "1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#0",
+      "hash": "34ed86ec7e33faa07bf987e07efc6b507265a09c9d5e1d33e99141e2",
+      "address": "addr_test1wq6wmphv0cel4grmlxr7qlhuddg8yedqnjw4u8fnaxg5rcsjj3nyt",
+      "ref": "026ac3bae913c3cf69c908194a1ba1285069a90e80761a25cf676b513c0e6e5b#0",
       "parameters": {
-        "vesting_script": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1"
+        "vesting_script": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1",
+        "fee_address": "addr_test1qry7xnwyjyycr2mxyal7dkup4z223amsytd6l3dpgthvudurf8duhaauwey7x7keanag0072lcc80y5d4xygrn8e6ewqv5zdqm",
+        "fee_bps": 25
       }
     },
     "linear_vesting": {
       "hash": "22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1",
       "address": "addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq",
-      "ref": "1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#1"
+      "ref": "026ac3bae913c3cf69c908194a1ba1285069a90e80761a25cf676b513c0e6e5b#1"
     }
   },
   "policyIds": []
