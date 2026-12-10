@@ -15,7 +15,7 @@ import { createRewardAllocationFromEnv, loadEnv, resolveNetwork, topupOnDevnet }
 
 // Runnable entry point for `just dev` / `npm start` and the transaction
 // commands. Submits to the local devnet when INDEXER_URL is set in ../.env,
-// else to Demeter. The acting wallet is MNEMONIC (off-chain/.env.local or the
+// else to blockfrost.io or Demeter. The acting wallet is MNEMONIC (off-chain/.env.local or the
 // environment): run `fund`/`cancel`/`reclaim` as the funder and
 // `claim`/`vest` as the beneficiary, e.g. `MNEMONIC="..." just claim <tx>`.
 //

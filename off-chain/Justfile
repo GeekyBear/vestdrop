@@ -28,7 +28,8 @@ dev: _install
     npm run start
 
 # Reward-allocation transactions. Submit to the local devnet if one is running
-# (INDEXER_URL in ../.env), else to Demeter (needs DEMETER_API_KEY). The acting
+# (INDEXER_URL in ../.env), else to blockfrost.io (BLOCKFROST_PROJECT_ID) or
+# Demeter (DEMETER_API_KEY). The acting
 # wallet is MNEMONIC (see .env.example): the funder for fund/cancel/reclaim,
 # the beneficiary for claim/vest, e.g. `MNEMONIC="..." just claim <tx>`.
 
