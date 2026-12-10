@@ -43,6 +43,7 @@ import {
   type PartEntry,
   type PlutusScript,
   resolveScriptHash,
+  serializeRewardAddress,
   spend,
   TxBuilder,
   type TxWallet,
@@ -320,6 +321,60 @@ export function assertValidAllocation(
   if (d.claimDeadline <= now) throw new Error("claimDeadline must be in the future");
 }
 
+// ------------------------------------------------- script authorizers --
+
+/** The distinct script hashes among the allocations' funders and beneficiaries. */
+export function scriptAuthorizersOf(allocations: AllocationDatum[]): string[] {
+  const hashes = new Set<string>();
+  for (const d of allocations) {
+    for (const c of [d.funder, d.beneficiary]) if (c.kind === "script") hashes.add(c.hash);
+  }
+  return [...hashes];
+}
+
+function isNotFound(e: unknown): boolean {
+  if (typeof e === "object" && e !== null) {
+    const { kind, status } = e as { kind?: unknown; status?: unknown };
+    if (kind === "notFound" || status === 404) return true;
+  }
+  if (typeof e === "string") {
+    try {
+      return (JSON.parse(e) as { status?: unknown }).status === 404;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * The script authorizers of `allocations` whose stake (reward) account the
+ * provider does not report as registered. A `Script` credential authorizes
+ * only through a withdrawal from its reward account (withdraw-0), and the
+ * ledger refuses withdrawals from an unregistered one: a script funder could
+ * then never Reclaim nor Cancel the stream, a script beneficiary never Claim.
+ * The script must also have a `withdraw` handler that approves; that cannot
+ * be checked here. Other provider errors are thrown, not hidden.
+ */
+export async function unregisteredScriptAuthorizers(
+  allocations: AllocationDatum[],
+  fetcher: Pick<IFetcher, "fetchAccountInfo">,
+  networkId: 0 | 1,
+): Promise<string[]> {
+  const missing: string[] = [];
+  for (const hash of scriptAuthorizersOf(allocations)) {
+    const rewardAddress = serializeRewardAddress(hash, true, networkId) as string;
+    try {
+      const info = await fetcher.fetchAccountInfo(rewardAddress);
+      if (!info.active) missing.push(hash);
+    } catch (e) {
+      if (isNotFound(e)) missing.push(hash);
+      else throw e;
+    }
+  }
+  return missing;
+}
+
 // --------------------------------------------------------- part builders --
 
 export interface FundParams {
@@ -472,20 +527,35 @@ export class RewardAllocationContract {
     return slotStart(this.builder, time);
   }
 
-  /** Lock one allocation per datum. Unsigned: `sign()` then `submit()`. */
+  /**
+   * Lock one allocation per datum. Unsigned: `sign()` then `submit()`.
+   * Refuses script funders or beneficiaries whose reward account is not
+   * registered (see `unregisteredScriptAuthorizers`), unless
+   * `allowUnregisteredAuthorizers` is set.
+   */
   fund = async (
     allocations: AllocationDatum[],
-    options: { now?: number; minAmount?: bigint } = {},
-  ): Promise<BuiltTx> =>
-    this.builder.build(
-      fundParts({
-        allocations,
-        allocationAddress: this.allocationAddress,
-        now: options.now ?? Date.now(),
-        minAmount: options.minAmount,
-      }),
-      { payer: this.wallet },
-    );
+    options: { now?: number; minAmount?: bigint; allowUnregisteredAuthorizers?: boolean } = {},
+  ): Promise<BuiltTx> => {
+    const parts = fundParts({
+      allocations,
+      allocationAddress: this.allocationAddress,
+      now: options.now ?? Date.now(),
+      minAmount: options.minAmount,
+    });
+    if (!options.allowUnregisteredAuthorizers) {
+      const networkId = this.allocationAddress.startsWith("addr_test") ? 0 : 1;
+      const missing = await unregisteredScriptAuthorizers(allocations, this.provider, networkId);
+      if (missing.length > 0) {
+        throw new Error(
+          `Script authorizer(s) without a registered stake account: ${missing.join(", ")}. ` +
+            "They could never authorize a claim, reclaim or cancel (withdraw-0). Register " +
+            "them first, or pass allowUnregisteredAuthorizers.",
+        );
+      }
+    }
+    return this.builder.build(parts, { payer: this.wallet });
+  };
 
   /**
    * Turn `allocationUtxo` into a stream. The transaction is valid until

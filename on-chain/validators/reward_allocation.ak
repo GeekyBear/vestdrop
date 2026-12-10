@@ -33,7 +33,7 @@ pub type AllocationDatum {
   vesting_duration: Int,
   /// `recovery_time - end_time` of the stream, in ms.
   recovery_grace: Int,
-  /// Last moment a claim may be valid, in ms.
+  /// Claims must be included before it (exclusive upper bound), in ms.
   claim_deadline: Int,
 }
 
@@ -46,18 +46,22 @@ pub type AllocationRedeemer {
 
 validator reward_allocation(vesting_script: ScriptHash) {
   spend(
-    _datum: Option<AllocationDatum>,
+    datum: Option<AllocationDatum>,
     redeemer: AllocationRedeemer,
     own_ref: OutputReference,
     self: Transaction,
   ) {
-    // The spent input must carry an inline datum that decodes to
-    // `AllocationDatum` (a datum hash is rejected, for both redeemers).
-    expect Some(own_input) = find_input(self.inputs, own_ref)
-    expect InlineDatum(raw) = own_input.output.datum
-    expect d: AllocationDatum = raw
+    // The spent input must carry a datum, inline or by hash (the ledger then
+    // requires its preimage), that decodes to `AllocationDatum`; the handler
+    // decodes it at the validator boundary. Nothing here depends on the datum
+    // being inline, so a hash never locks the allocation for good.
+    expect Some(d) = datum
     when redeemer is {
-      Claim -> claim(d, vesting_script, own_input.output.address, self)
+      Claim -> {
+        expect Some(own_input) = find_input(self.inputs, own_ref)
+        claim(d, vesting_script, own_input.output.address, self)
+      }
+      // No lookup of the own input: reclaiming N allocations stays linear.
       Reclaim -> reclaim(d, self)
     }
   }
@@ -98,8 +102,9 @@ fn claim(
   expect d.vesting_duration > 0
   expect d.recovery_grace > 0
 
-  // A5: some output is exactly the promised stream. Other outputs, including
-  // other vesting streams, are ignored (composability).
+  // A5: some output is exactly the promised stream and is not the
+  // continuation of a stream spent in this transaction. Other outputs,
+  // including other vesting streams, are ignored (composability).
   let stream_address = Address {
     payment_credential: Script(vesting_script),
     stake_credential: None,
@@ -112,8 +117,21 @@ fn claim(
         o.reference_script == None,
         lovelace_of(o.value) >= d.amount,
         is_promised_stream(o, d, hi),
+        !continues_spent_stream(o, self.inputs),
       }
     },
+  )
+}
+
+/// Some input spends a stream with the output's address and datum. Such an
+/// output may be (or be counted as) that stream's `linear_vesting`
+/// continuation, so it cannot also be the allocation's stream: otherwise one
+/// output would satisfy both validators and the allocation's `amount` would
+/// leave unvested (double satisfaction).
+fn continues_spent_stream(o: Output, inputs: List<Input>) -> Bool {
+  list.any(
+    inputs,
+    fn(i: Input) { i.output.address == o.address && i.output.datum == o.datum },
   )
 }
 

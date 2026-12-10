@@ -55,7 +55,7 @@ Parameter:
   `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1`, which
   `linear_vesting` in `blueprint/plutus.json` must also have.
 
-Datum (inline):
+Datum (inline, or by hash with the preimage in the witness set):
 
 ```aiken
 pub type AllocationDatum {
@@ -65,7 +65,7 @@ pub type AllocationDatum {
   amount: Int,               // reward in lovelace
   vesting_duration: Int,     // ms, end_time - start_time of the stream
   recovery_grace: Int,       // ms, recovery_time - end_time of the stream
-  claim_deadline: Int,       // ms, last moment a claim may be valid
+  claim_deadline: Int,       // ms, claims must be included before it
 }
 ```
 
@@ -78,8 +78,10 @@ pub type AllocationRedeemer {
 }
 ```
 
-A spend whose input has no inline datum that decodes to `AllocationDatum`
-fails (both redeemers).
+A spend whose input has no datum, or a datum that does not decode to
+`AllocationDatum`, fails (both redeemers). Inline and hashed datums are both
+accepted: no rule depends on the allocation's datum being inline (the stream's
+must be, A5), so a datum hash never locks an allocation for good.
 
 #### `Claim` rules
 
@@ -91,7 +93,12 @@ script), and `hi` the upper bound of the validity range.
   payment credential `own`. The count is by payment credential, not by full
   address, so allocations held at the same script under different stake
   credentials are counted together.
-- **A3 (deadline).** `hi` is finite and `hi <= claim_deadline`.
+- **A3 (deadline).** `hi` is finite and `hi <= claim_deadline`. The
+  ledger's upper bound is exclusive, so a claim is included strictly before
+  `claim_deadline`. With B2 (`lo > claim_deadline`, inclusive lower bound),
+  inclusion at exactly `claim_deadline` is neither a claim nor a reclaim: if
+  the deadline falls on a slot start, that whole slot is idle. The bound
+  inclusivity flags are not read; the checks hold for either.
 - **A4 (schedule sanity).** `amount > 0`, `vesting_duration > 0`,
   `recovery_grace > 0`.
 - **A5 (stream output).** Some transaction output `o` satisfies all of:
@@ -103,7 +110,10 @@ script), and `hi` the upper bound of the validity range.
     `vesting_duration` and `recovery_grace` taken from the allocation datum;
   - `hi <= s <= claim_deadline`;
   - `lovelace_of(o.value) >= amount`;
-  - `o.reference_script == None`.
+  - `o.reference_script == None`;
+  - no transaction input has both `o.address` and `o.datum` (the output is
+    not, and cannot be counted as, the `linear_vesting` continuation of a
+    stream spent in the same transaction).
 
 Nothing else is constrained: no total input/output counts, no other outputs,
 no fees, no change.
@@ -138,7 +148,8 @@ why `reward_allocation` enforces A5.
 | Scripts | None run. |
 
 Fund is not validated on-chain. The off-chain builder must:
-- use an inline datum (a datum hash or no datum makes the UTxO unspendable);
+- use an inline datum (a datum hash is accepted on-chain, but then every
+  spend must supply the preimage; no datum makes the UTxO unspendable);
 - set `amount > 0`, `vesting_duration > 0`, `recovery_grace > 0`, and
   `claim_deadline` in the future;
 - lock exactly `amount` lovelace, with `amount` at least the min-ada of the
@@ -190,7 +201,14 @@ against the stream UTxO, exactly as in ContractsLibrary.
 5. **No double satisfaction.** A claim spends one allocation, so one stream
    output cannot be counted for two allocations (A2). Two allocations at
    different stake addresses of this script do not escape the rule, because
-   it counts by payment credential.
+   it counts by payment credential. Nor can the stream output double as the
+   continuation of a vesting stream spent in the same transaction (last
+   clause of A5): otherwise a beneficiary holding a not-yet-started stream
+   with the same datum (same funder, amount, duration, grace and start) could
+   spend it next to the allocation, recreate it once, and take the
+   allocation's `amount` at once. The clause is conservative: it also rejects
+   a claim whose stream is identical to a spent one even when a separate
+   output is provided for each.
 6. **Claims stop at the deadline, reclaims start after it.** A claim needs
    `hi <= claim_deadline` (A3); a reclaim needs `lower bound > claim_deadline`
    (B2). No transaction can do both on the same allocation.
@@ -221,8 +239,22 @@ against the stream UTxO, exactly as in ContractsLibrary.
   `claim_deadline`. A stream is recovered by the funder after its
   `recovery_time`.
 - **Script authorizers.** A script credential is satisfied by the presence
-  of a withdrawal for it (see `contracts_library/authorization`). That
-  script must check the transaction it approves.
+  of a withdrawal for it (see `contracts_library/authorization`), of any
+  amount; one withdrawal satisfies every check for that credential in the
+  transaction. That script must check the transaction it approves, which
+  matters most for a script funder, since Reclaim constrains no output. Its
+  reward account must be registered and the script must have a `withdraw`
+  handler that can approve: otherwise it can never authorize, and a script
+  funder can neither Reclaim nor Cancel the stream. The Fund builder
+  (`RewardAllocationContract.fund`) refuses script authorizers whose reward
+  account the provider does not report as registered; it cannot check the
+  handler.
+- **Other validators requiring a vesting output.** A5 excludes only the
+  `linear_vesting` continuation case. A third-party validator that also
+  accepts "some output at the vesting address with datum X and at least
+  `amount`", without tagging it, could be satisfied by the same output as a
+  claim. Such a validator must not share a transaction with a claim whose
+  promised stream equals its own requirement.
 - **Time.** On-chain time is read from the validity range only. The ledger
   guarantees inclusion happens within it.
 

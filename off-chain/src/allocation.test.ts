@@ -4,7 +4,13 @@ import {
   vestingScript,
   vestingScriptAddress,
 } from "@contracts-library/meshjs";
-import { resolveScriptHash, serializeData, stringToHex, type UTxO } from "@meshsdk/core";
+import {
+  resolveScriptHash,
+  serializeData,
+  serializeRewardAddress,
+  stringToHex,
+  type UTxO,
+} from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,7 +23,9 @@ import {
   claimAllocationParts,
   fundParts,
   reclaimParts,
+  scriptAuthorizersOf,
   streamDatumFor,
+  unregisteredScriptAuthorizers,
   VESTING_SCRIPT_HASH,
   vestingDatumFromCbor,
 } from "./allocation.js";
@@ -148,6 +156,52 @@ describe("Fund", () => {
         },
       },
     });
+  });
+});
+
+describe("script authorizers", () => {
+  const scriptFunder: AllocationDatum = {
+    ...VECTOR,
+    funder: { kind: "script", hash: "e0".repeat(28) },
+  };
+  // A fetcher that knows only the given reward accounts; unknown ones 404 the
+  // way Mesh's Blockfrost provider reports it (a JSON string with the status).
+  const fetcher = (active: Record<string, boolean>) => ({
+    fetchAccountInfo: async (rewardAddress: string) => {
+      if (!(rewardAddress in active)) throw JSON.stringify({ status: 404, data: {} });
+      return { active: active[rewardAddress]!, balance: "0", rewards: "0", withdrawals: "0" };
+    },
+  });
+  const rewardOf = (hash: string) => serializeRewardAddress(hash, true, 0) as string;
+
+  it("lists each script credential once, keys excluded", () => {
+    expect(scriptAuthorizersOf([VECTOR, scriptFunder, VECTOR]).sort()).toEqual([
+      "d0".repeat(28),
+      "e0".repeat(28),
+    ]);
+  });
+  it("reports unknown and inactive reward accounts", async () => {
+    const f = fetcher({ [rewardOf("d0".repeat(28))]: false });
+    expect((await unregisteredScriptAuthorizers([scriptFunder], f, 0)).sort()).toEqual([
+      "d0".repeat(28),
+      "e0".repeat(28),
+    ]);
+  });
+  it("accepts registered reward accounts", async () => {
+    const f = fetcher({ [rewardOf("d0".repeat(28))]: true, [rewardOf("e0".repeat(28))]: true });
+    expect(await unregisteredScriptAuthorizers([scriptFunder], f, 0)).toEqual([]);
+  });
+  it("does not hide other provider errors", async () => {
+    const f = {
+      fetchAccountInfo: async () => {
+        throw JSON.stringify({ status: 500, data: {} });
+      },
+    };
+    await expect(unregisteredScriptAuthorizers([VECTOR], f, 0)).rejects.toMatch(/500/);
+  });
+  it("asks nothing for key-only allocations", async () => {
+    const f = fetcher({});
+    expect(await unregisteredScriptAuthorizers([{ ...VECTOR, beneficiary: VECTOR.funder }], f, 0)).toEqual([]);
   });
 });
 
