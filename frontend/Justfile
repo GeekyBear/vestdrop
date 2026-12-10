@@ -1,0 +1,34 @@
+# Frontend component (Vite + React) — browser dApp for reward campaigns
+# Part of vestdrop
+#
+# Consumes the off-chain library (vestdrop-off-chain, linked from ../off-chain,
+# which carries the bundled blueprint) and a CIP-30 browser wallet. Chain
+# queries and submission go through /blockfrost on the Vite server, which
+# proxies to Demeter with DEMETER_API_KEY from .env.local (see .env.example):
+# the key never reaches the browser. Network: CARDANO_NETWORK in ../.env.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# The linked library must be built (dist/) before it can be imported.
+_lib:
+    @if [ ! -f ../off-chain/dist/index.js ]; then just -f ../off-chain/Justfile build; fi
+
+# Type-check and bundle into dist/.
+build: _install _lib
+    @npm run --silent build
+
+test: _install _lib
+    @npm run --silent typecheck
+    @npm run --silent test
+
+# Dev server with hot reload on http://localhost:5173 (proxies /blockfrost).
+dev: _install _lib
+    npm run dev
+
+# Serve the built bundle on http://localhost:4173 (same proxy).
+serve: build
+    npm run preview
+
+clean:
+    @rm -rf node_modules dist
