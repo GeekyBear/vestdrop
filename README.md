@@ -15,6 +15,7 @@ beneficiary chooses when to claim, but the reward always vests.
 - Security model: [`SECURITY.md`](SECURITY.md)
 - Pitch: [`docs/pitch.pdf`](docs/pitch.pdf) (source: [`docs/pitch.md`](docs/pitch.md))
 - Deployed on **preprod** (see [Deployment](#deployment-preprod))
+- Hosted dApp (preprod): <https://vestdrop-delta.vercel.app>
 
 ## Team
 
@@ -102,6 +103,9 @@ withdrawn in three steps, the other two reclaimed together); a
 
 ### Frontend on preprod
 
+Hosted at <https://vestdrop-delta.vercel.app> (Vercel, preprod). To run it
+locally instead:
+
 ```bash
 cp frontend/.env.example frontend/.env.local   # set BLOCKFROST_PROJECT_ID or DEMETER_API_KEY (preprod)
 just frontend                                  # http://localhost:5173
@@ -112,7 +116,9 @@ server proxies `/blockfrost` to the provider: a
 [blockfrost.io](https://blockfrost.io) preprod project id
 (`BLOCKFROST_PROJECT_ID`) or a [Demeter](https://demeter.run) preprod key
 (`DEMETER_API_KEY`). The key never reaches the
-browser. Details in [`frontend/README.md`](frontend/README.md).
+browser. The hosted build serves the same proxy from a Vercel function
+([`frontend/api/blockfrost.ts`](frontend/api/blockfrost.ts)). Details in
+[`frontend/README.md`](frontend/README.md).
 
 ### CLI on preprod
 
@@ -185,6 +191,9 @@ allocation's `OutputReference` as inline datum.
 | Fund (4,321 VESTDROP) | frontend | [`29c9c645…ca74`](https://preprod.cardanoscan.io/transaction/29c9c645ff367593bff6804c95a69bb1f286f2be70d0e16b5970191b10b3ca74) |
 | Claim → stream, fee 10 VESTDROP | frontend | [`1362852c…9dc6`](https://preprod.cardanoscan.io/transaction/1362852c3444279d4e50526f56b59b378d492089b1439b151e797d6932259dc6) |
 | Withdraw | frontend | [`66e18289…c225`](https://preprod.cardanoscan.io/transaction/66e182896ead636adf59fa8bd9ff74f8e7ef270e92544875d4daa20d0570c225) |
+| Fund (4,321 VESTDROP) | hosted dApp (Vercel) | [`3f9d0779…2322`](https://preprod.cardanoscan.io/transaction/3f9d0779326a2094584515bb98b8d8e249ee01076a07a12fe1b6bce557012322) |
+| Claim → stream, fee 10 VESTDROP | hosted dApp (Vercel) | [`e9272252…acd5`](https://preprod.cardanoscan.io/transaction/e9272252206e8ce42e60b50a73fe208e802d82e6a4dbb306233b24173479acd5) |
+| Withdraw | hosted dApp (Vercel) | [`e970fed9…2dd3`](https://preprod.cardanoscan.io/transaction/e970fed9f7b4cceec19f17b9788e87838959c2b77dd78e21a96c3fc14e7a2dd3) |
 
 The first version (ada-only rewards, no fee; hash `585313fc…bcb1`) was
 deployed in [`1da8a141…77fe`](https://preprod.cardanoscan.io/transaction/1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe).

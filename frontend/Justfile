@@ -30,5 +30,18 @@ dev: _install _lib
 serve: build
     npm run preview
 
+# Built on this machine and uploaded prebuilt: the bundle carries the
+# blueprint, which needs Aiken. Once: `npx vercel login`, `npx vercel link`
+# (in frontend/) and the provider key as a project env var
+# (`npx vercel env add DEMETER_API_KEY production`, or BLOCKFROST_PROJECT_ID).
+# /blockfrost is served by api/blockfrost.ts.
+# Deploy the hosted dApp to Vercel (production).
+deploy-vercel: _install
+    @if [ ! -f ../blueprint/plutus.json ]; then echo "blueprint/plutus.json missing: run 'just build' at the root first" >&2; exit 1; fi
+    @just -f ../off-chain/Justfile build
+    npx --yes vercel@68 pull --yes --environment=production
+    npx --yes vercel@68 build --prod
+    npx --yes vercel@68 deploy --prebuilt --prod
+
 clean:
-    @rm -rf node_modules dist
+    @rm -rf node_modules dist .vercel/output

@@ -33,3 +33,6 @@ Thumbs.db
 /devnet/.yaci-devnet.log
 /devnet/logs/
 /devnet/yaci-cli.history
+
+# Vercel CLI link and prebuilt output (frontend/.vercel)
+.vercel/

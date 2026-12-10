@@ -38,8 +38,27 @@ Blockfrost-compatible API with the key from `.env.local`
 | `BLOCKFROST_PROJECT_ID` (wins if both are set) | `https://cardano-<network>.blockfrost.io/api/v0/*`, key in the `project_id` header |
 | `DEMETER_API_KEY` | `https://<key>.cardano-<network>.blockfrost-m1.demeter.run/api/v0/*` |
 
-The key never reaches the bundle. A static host needs the same proxy (any
-reverse proxy or serverless function that does this mapping).
+The key never reaches the bundle.
+
+## Hosted on Vercel
+
+<https://vestdrop-delta.vercel.app> serves the built bundle; `/blockfrost/*`
+is rewritten ([`vercel.json`](vercel.json)) to a Vercel function,
+[`api/blockfrost.ts`](api/blockfrost.ts), which does the same mapping
+([`src/proxy.ts`](src/proxy.ts)) with the key from the project's environment
+variables (`DEMETER_API_KEY` or `BLOCKFROST_PROJECT_ID`, and
+`CARDANO_NETWORK`, default `preprod`). It forwards GET and POST only, drops
+the browser's cookies and other headers, and refuses paths outside `/api/v0`.
+
+```bash
+npx vercel login && (cd frontend && npx vercel link)    # once
+npx vercel env add DEMETER_API_KEY production           # once, in frontend/
+just build                                              # the bundle needs blueprint/plutus.json
+just -f frontend/Justfile deploy-vercel                 # vercel build + deploy --prebuilt --prod
+```
+
+The bundle is built locally and uploaded prebuilt: it carries the blueprint,
+and building that needs Aiken, which Vercel's build image does not have.
 
 A browser wallet cannot reach a local devnet, so `INDEXER_URL` is ignored here.
 
