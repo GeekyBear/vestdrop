@@ -188,3 +188,9 @@ per network, so `DEMETER_API_KEY` and the wallet's funds must match it. When
   UI.
 - **No external audit yet.** See [`SECURITY.md`](SECURITY.md).
 
+
+## License
+
+[Apache-2.0](LICENSE), the same license as ContractsLibrary.
+`on-chain/validators/linear_vesting.ak` is a verbatim copy of ContractsLibrary
+code, copyright Input Output (Hong Kong) Ltd., under that license.
