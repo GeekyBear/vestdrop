@@ -209,17 +209,17 @@ wall-clock time.
 ### Batch size
 
 Fund and Reclaim take many allocations per transaction; Claim takes one (A2).
-Measured on a Yaci devnet (`off-chain/src/allocation.integration.test.ts`)
-with ada-only rewards, before the fee and token bundles were added (an
-allocation with a token entry has a larger datum and value; to be
-re-measured):
+Measured on a Yaci devnet (`off-chain/src/allocation.integration.test.ts`,
+which funds and reclaims a batch of each documented maximum):
 
-| Transaction | Cost per allocation | Binding limit | Documented maximum |
-|---|---|---|---|
-| Fund | ~147 bytes (output + inline datum) | 16 384-byte transaction size: ~110 fit | 100 |
-| Reclaim | ~54 bytes, ~45 k memory, ~15 M steps | transaction size (~250); memory would allow ~300 | 100 (one Fund's worth) |
+| Transaction | Reward | Cost per allocation | Binding limit | Documented maximum |
+|---|---|---|---|---|
+| Fund | ada | ~149 bytes (output + inline datum) | 16 384-byte transaction size: ~108 fit | 100 |
+| Fund | ada + one token | ~238 bytes (the datum and the value grow) | transaction size: ~66 fit | 60 |
+| Reclaim | any | ~54 bytes, ~45 k memory, ~15 M steps | transaction size (~250); memory would allow ~300 | one Fund's worth |
 
-The maximum of 100 leaves room for the funder's fee inputs. A larger campaign
+Each extra token in the bundle adds about 90 bytes per allocation. The
+maxima leave room for the funder's inputs. A larger campaign
 is funded in several transactions; the builder refuses a transaction over the
 size limit before anything is signed.
 
