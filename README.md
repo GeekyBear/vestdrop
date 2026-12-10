@@ -38,7 +38,7 @@ beneficiary chooses when to claim, but the reward always vests.
 | Transaction | Who | When | Validator |
 |---|---|---|---|
 | Fund | funder | any time | none (checked off-chain) |
-| Claim | beneficiary | before `claim_deadline` | `reward_allocation` (A1–A5) |
+| Claim | beneficiary | before `claim_deadline` | `reward_allocation` (A1–A6) |
 | Reclaim | funder | after `claim_deadline` | `reward_allocation` (B1–B2) |
 | Withdraw (vesting `Claim`) | beneficiary | while the stream vests | `linear_vesting` |
 | Recover (vesting `Cancel`) | funder | after the stream's `recovery_time` | `linear_vesting` |
@@ -147,27 +147,47 @@ unspendable native-script address (`before slot 0`). Full record in
 
 | Validator | Script hash | Script address | Reference script UTxO |
 |---|---|---|---|
-| `reward_allocation` (parameter `vesting_script` = `22de5b9b…8bb1`) | `585313fc3d2e331804265449af8bdd6b9e3cd3122a2805e18232bcb1` | `addr_test1wpv9xylu85hrxxqyye2yntutm44eu0xnzg4zsp0psgetevglzd3ak` | `1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#0` |
-| `linear_vesting` (ContractsLibrary, unmodified) | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` | `1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe#1` |
+| `reward_allocation` (parameters below) | `34ed86ec7e33faa07bf987e07efc6b507265a09c9d5e1d33e99141e2` | `addr_test1wq6wmphv0cel4grmlxr7qlhuddg8yedqnjw4u8fnaxg5rcsjj3nyt` | `026ac3bae913c3cf69c908194a1ba1285069a90e80761a25cf676b513c0e6e5b#0` |
+| `linear_vesting` (ContractsLibrary, unmodified) | `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` | `addr_test1wq3dukum8kmu960hemu584wg5mnxwxf3zsege9nkya4ghvg0mmkaq` | `026ac3bae913c3cf69c908194a1ba1285069a90e80761a25cf676b513c0e6e5b#1` |
 
-**Policy IDs: none.** The protocol mints no tokens.
+`reward_allocation` is applied to three parameters, which are part of its hash:
+
+| Parameter | Value |
+|---|---|
+| `vesting_script` | `22de5b9b…8bb1` (the `linear_vesting` hash) |
+| `fee_address` | `addr_test1qry7xnwyjyycr2mxyal7dkup4z223amsytd6l3dpgthvudurf8duhaauwey7x7keanag0072lcc80y5d4xygrn8e6ewqv5zdqm` (protocol treasury) |
+| `fee_bps` | `25` (0.25 % of each reward asset, paid on Claim) |
+
+**Policy IDs: none.** The protocol mints no tokens. The test token used in
+the transactions below (`VESTDROP`, policy
+`305520ce28236629768c14c3dde302ddaa17f688f8a60672860bb587`) was minted with
+`just -f off-chain/Justfile mint-test-token`; it is not part of the protocol.
 
 ### Transactions on preprod
 
-Every transaction type, run on preprod against the deployed hashes:
+Every transaction type, run on preprod against the deployed hashes. Each
+Claim pays the fee output to the treasury address, tagged with the
+allocation's `OutputReference` as inline datum.
 
 | Step | Via | Transaction |
 |---|---|---|
-| Fund (allocation A) | CLI | [`4e04abf8…40e4`](https://preprod.cardanoscan.io/transaction/4e04abf8c8c507946804806be237409044381d170f7960da71577b5a36be40e4) |
-| Fund (allocation B) | CLI | [`4c96898f…df09`](https://preprod.cardanoscan.io/transaction/4c96898ff7cd73254f136c69c2f05f376995a1cfa192e421463216ec92b4df09) |
-| Claim A → stream | CLI | [`e3fdc1ce…7ed1`](https://preprod.cardanoscan.io/transaction/e3fdc1ce691f3606208c5aa2626fa0a4649ca9e7f9a89a2a7923a00957bf7ed1) |
-| Reclaim B | CLI | [`9b648c1b…c948`](https://preprod.cardanoscan.io/transaction/9b648c1bc88b538adcfdfe3a603782123a5f0750f357eaae4977d4e3c616c948) |
-| Withdraw from stream A | CLI | [`8d7ee11f…b644`](https://preprod.cardanoscan.io/transaction/8d7ee11fdc8b11d64cea4969d54df6b77daa796a59c4407e6e238f79251fb644) |
-| Recover stream A | CLI | [`39e41ffd…f208`](https://preprod.cardanoscan.io/transaction/39e41ffded3db2bed745e31e432ddf52b62ab471140ceedcf3cf6c775860f208) |
-| Fund | frontend | [`d41baa39…0840`](https://preprod.cardanoscan.io/transaction/d41baa3902b17dfab0c445570aeb63d21955769e748998b69a16817c83880840) |
-| Claim → stream | frontend | [`aed4209e…d05d`](https://preprod.cardanoscan.io/transaction/aed4209e293d1f481dcdc9249f89fb0f1edfdf3815a4ac83b762843af237d05d) |
-| Withdraw | frontend | [`672ecb8a…425e`](https://preprod.cardanoscan.io/transaction/672ecb8a6e54107141043c7e8d3b969e7fe58c2363ef87447c13ad79dd2b425e) |
-| Deploy reference scripts | `just deploy-preprod` | [`1da8a141…77fe`](https://preprod.cardanoscan.io/transaction/1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe) |
+| Deploy reference scripts | `just deploy-preprod` | [`026ac3ba…6e5b`](https://preprod.cardanoscan.io/transaction/026ac3bae913c3cf69c908194a1ba1285069a90e80761a25cf676b513c0e6e5b) |
+| Mint test token `VESTDROP` | CLI | [`7f4089a2…757f`](https://preprod.cardanoscan.io/transaction/7f4089a2465389fe0081e3da364b77e4792179632c5401b1fffa28f41885757f) |
+| Fund (A: 20 ada) | CLI | [`8c75e9a4…224e`](https://preprod.cardanoscan.io/transaction/8c75e9a4851c455cb5cd3a0da637f76d02e1bcc33877e59341724157655e224e) |
+| Fund (B: 100,000 VESTDROP) | CLI | [`234cb44a…2513`](https://preprod.cardanoscan.io/transaction/234cb44a71bda3abb9eca7b69a3fc7aca9bdfec293567f033793465fecb62513) |
+| Fund (C: 5 ada) | CLI | [`7ee8a5c4…ce55`](https://preprod.cardanoscan.io/transaction/7ee8a5c465b266721903bfdf498b76c8def88b331872205bb985ad401a42ce55) |
+| Claim A → stream, fee 0.05 ada (padded to min-ada) | CLI | [`82c95cce…f743`](https://preprod.cardanoscan.io/transaction/82c95cceb129ee144c3edd2ff194f94eb1ac66a58c40a43ffd8da386f378f743) |
+| Claim B → stream, fee 250 VESTDROP | CLI | [`c6cf3c20…3a87`](https://preprod.cardanoscan.io/transaction/c6cf3c2043647bf92df485de3aba7fd660de410bc842c222a5c806da83453a87) |
+| Reclaim C | CLI | [`ac03123a…8cd3`](https://preprod.cardanoscan.io/transaction/ac03123a888d4c40d55738eddf40ad982fedceba959b45cbce76a5ab426b8cd3) |
+| Withdraw from stream A | CLI | [`55191635…1470`](https://preprod.cardanoscan.io/transaction/55191635e936da53d51aa72390c178b51699a7d6b1a5fba67ee0a4e1b52a1470) |
+| Withdraw from stream B | CLI | [`7ec42caa…bf98`](https://preprod.cardanoscan.io/transaction/7ec42caa460944b82e08560f0613ddc6b14bfefeb9e7f6f3a940dfa816a4bf98) |
+| Recover stream A | CLI | [`0efdeb0d…3c9b`](https://preprod.cardanoscan.io/transaction/0efdeb0d0ebccee1323e67e26a04b7f3cb03b031c30b5f1ae3c7877576593c9b) |
+| Fund (4,321 VESTDROP) | frontend | [`29c9c645…ca74`](https://preprod.cardanoscan.io/transaction/29c9c645ff367593bff6804c95a69bb1f286f2be70d0e16b5970191b10b3ca74) |
+| Claim → stream, fee 10 VESTDROP | frontend | [`1362852c…9dc6`](https://preprod.cardanoscan.io/transaction/1362852c3444279d4e50526f56b59b378d492089b1439b151e797d6932259dc6) |
+| Withdraw | frontend | [`66e18289…c225`](https://preprod.cardanoscan.io/transaction/66e182896ead636adf59fa8bd9ff74f8e7ef270e92544875d4daa20d0570c225) |
+
+The first version (ada-only rewards, no fee; hash `585313fc…bcb1`) was
+deployed in [`1da8a141…77fe`](https://preprod.cardanoscan.io/transaction/1da8a141565734b4fc29e20dac3002cd9ba742b0b54c2cf0ec6018d9044e77fe).
 
 ## Network
 
@@ -180,11 +200,16 @@ funds must match it. When
 ## Known limits
 
 - **One UTxO per beneficiary.** Funding `N` beneficiaries needs `N` outputs,
-  each with its own min-ada; at most 100 allocations per Fund or Reclaim
-  transaction (measured in spec *Batch size*). Large campaigns would keep
+  each with its own min-ada; at most 100 ada allocations (60 ada + token
+  ones) per Fund or Reclaim transaction (measured in spec *Batch size*). Large campaigns would keep
   eligibility in a Merkle structure (e.g. Merkle Patricia Forestry) and create
   allocations lazily.
-- **ADA only.** Native-token rewards need a multi-asset `amount`.
+- **A de facto minimum fee per claim.** The fee output must hold at least
+  min-ada (about 1.2 ada, more with a token), which the funder pre-pays as a
+  deposit in each allocation. On a small ada reward that deposit, not the
+  0.25 %, is the real cost of a claim.
+- **The frontend rewards one asset per campaign** (ada or one token, whole
+  units). The validator and the library accept any bundle of ada and tokens.
 - **Purely linear vesting, no cliff**, as in the ContractsLibrary schedule.
 - **One claim per transaction** (rule A2, against double satisfaction).
 - **Reference scripts are published but not used yet**: transactions still
