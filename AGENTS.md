@@ -32,8 +32,11 @@ vestdrop/
 ├── devnet/                     # Yaci DevKit — local throwaway chain
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
+├── docs/design/                # Design drafts (not compiled; not part of any build)
 └── README.md
 ```
+
+Build artifacts (not source): `blueprint/plutus.json`, `on-chain/plutus.json`, `on-chain/build/`, `off-chain/dist/`, `off-chain/src/blueprint.generated.ts`. `on-chain/aiken.lock` and `off-chain/package-lock.json` are lockfiles and belong in version control.
 
 ## Commands
 
@@ -52,6 +55,43 @@ just -f <dir>/Justfile dev        # run its dev/watch/devnet mode (only where it
 ```
 
 `just -f devnet/Justfile dev` starts a persistent local devnet and writes its connection details into `.env`; off-chain/consumer components then pick it up automatically. `just test-integration` spins the devnet up, runs a smoke test, and tears it down.
+
+### What each target does
+
+| Command | Effect |
+|---|---|
+| `just build` | `aiken build` in `on-chain/`, copies `on-chain/plutus.json` → `blueprint/plutus.json`; then off-chain `npm install` (only if `node_modules` is missing or older than `package.json`), `bundle-blueprint.mjs` (inlines the blueprint into `src/blueprint.generated.ts`, or a `null` placeholder), `tsc` → `dist/`. |
+| `just test` | `build-on-chain` → `aiken check` → `vitest run` (off-chain, re-bundles the blueprint first) → `devnet/Justfile test`. |
+| `just test-integration` | `devnet/scripts/devnet-test.sh`: starts `yaci-devkit up --enable-yaci-store` in its own process group (log: `devnet/.yaci-devnet.log`), waits up to 150 s for the indexer (`localhost:8080/api/v1/`), the admin API (`localhost:10000`) and a successful faucet top-up, runs `devnet/integration.test.mjs`, then re-runs `just -f off-chain/Justfile test` with `INDEXER_URL`/`YACI_ADMIN_URL` set so `*.integration.test.ts` execute. Always tears down (TERM, 15 s, KILL) via `trap`. Skips and passes if `yaci-devkit` is not installed, unless `CARDANO_INIT_REQUIRE_DEVNET=1`. |
+| `just -f devnet/Justfile dev` | Writes `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` into `.env` and runs the devnet in the foreground. |
+| `just -f devnet/Justfile clean` | Stops a running devnet (via `~/.yaci-cli/yaci-cli.pid`, then `pkill -f ~/.yaci-cli/`) and blanks the devnet keys in `.env`. |
+| `just -f off-chain/Justfile dev` | Prints the loaded blueprint and whether the env is ready to submit. |
+| `just -f off-chain/Justfile create <token> <lovelace>` / `redeem <txhash>` | Gift-card example transactions (devnet if `INDEXER_URL` is set, else Demeter). |
+| `aiken check -m <pattern>` (in `on-chain/`) | Run only matching tests. `aiken check --seed <n>` reproduces a property-test failure. |
+
+## Network
+
+`CARDANO_NETWORK` in the root `.env` (`preview` | `preprod` | `mainnet`) selects the public network; it is the only network setting. Off-chain reads it in `off-chain/src/node.ts` (`loadEnv`, default `preview` when unset or invalid) and builds the Demeter URL `https://<DEMETER_API_KEY>.cardano-<network>.blockfrost-m1.demeter.run/api/v0`. Demeter keys are per network, so `DEMETER_API_KEY` (and the `MNEMONIC` wallet's funds) in `off-chain/.env.local` must match it. `preview` and `preprod` both use network id 0. When `INDEXER_URL` is set the local devnet wins and the network is derived from it (`customNetwork`), regardless of `CARDANO_NETWORK`. Aiken has no network setting.
+
+## On-chain test conventions (Aiken v1.1.24, stdlib v4.0.0)
+
+- Build a mock transaction by record update over `cardano/transaction.placeholder`: `Transaction { ..placeholder, inputs: [...], outputs: [...], extra_signatories: [...], validity_range: interval.between(lo, hi) }`. Fields left out stay empty; `validity_range` defaults to `everything`.
+- Build `Input` / `Output` / `OutputReference` by hand (see `on-chain/lib/helpers.ak`); script addresses via `address.from_script(hash)`, key addresses via `address.from_verification_key(vkh)`, inline datums via `InlineDatum(d)`.
+- Call a handler as a function: `my_validator.spend(params..., datum: Option<T>, redeemer, own_ref, tx)`, `my_validator.mint(params..., redeemer, policy_id, tx)`.
+- `test name() { ... }` must return `True`; `test name() fail { ... }` passes only if the body fails (`expect` mismatch, `fail`, or `False`). Use `fail` tests for must-reject cases.
+- Times are POSIX milliseconds. "X has not passed yet" is checked against the validity range's **upper** bound; "X has passed" against its **lower** bound.
+
+## ContractsLibrary (linear vesting)
+
+Reference checkout (outside this repo): `~/src/contracts-library` at tag `v0.2.0`.
+
+- **On-chain logic** lives in the Aiken package `input-output-hk/contracts-library-aiken` (v0.2.0, compiler v1.1.24, stdlib v4.0.0), not in the `contracts-library` monorepo. Consume it as a GitHub dependency in `on-chain/aiken.toml` (`name = "input-output-hk/contracts-library-aiken"`, `version = "v0.2.0"`, `source = "github"`). Import types such as `contracts_library/vesting/types.{VestingDatum, VestedAsset, VestingRedeemer}` instead of redeclaring them, so a library change breaks compilation. Its own tests also need `aiken-lang/fuzz` v3.0.0.
+- **Reference validator**: `onchain/validators/linear_vesting.ak` in the monorepo, an unparameterized wrapper over `linear.validate_claim` / `linear.validate_cancel`. Its pinned hash is `22de5b9b3db7c2e9f7cef943d5c8a6e667193114328c9676276a8bb1` (Aiken v1.1.24+bacbeb3, Plutus V3). `on-chain/validators/linear_vesting.ak` is a verbatim copy so the validator appears in `blueprint/plutus.json` as `linear_vesting.linear_vesting.spend`. Its compiled code is byte-identical to the npm package's `compiledCode`. Do not edit it: any change alters the hash and moves the vesting address away from the one `@contracts-library/meshjs` targets.
+- **Off-chain**: npm `@contracts-library/meshjs@0.2.0` (peers `@meshsdk/core ^2.0.0`, `@meshsdk/core-cst ^2.0.0`; Node ≥ 22). Vesting builders: `lockParts`, `claimParts`, `cancelParts`, which return `PartEntry[]` for `TxBuilder.build(parts, { payer })`, plus `vestingDatumToData`, `vestingScript`, `vestingScriptAddress`, `requiredRemainder`, `sortVestingBundle`, `assertValidBundle`, `assertLockValue`. Its `compiledCode` is hardcoded in the package, so if a validator in this blueprint must match it, compare the blueprint hash with the package's `validatorHash`.
+- **Datum**: `VestingDatum { beneficiary: Credential, locker: Credential, vesting: List<VestedAsset { policy, name, total }>, start_time, end_time, recovery_time }` (POSIX ms). Redeemer: `Claim` (Constr 0) | `Cancel` (Constr 1).
+- **Lock is not validated on-chain.** Any transaction, including one that spends another script, may create a vesting UTxO. A transaction that creates one must ensure all of the following: inline datum; `start_time < end_time < recovery_time` (otherwise the funds are unclaimable or unrecoverable); `vesting` strictly ascending by `(policy, name)` with ada `("", "")` first and totals ≥ 0; value ≥ each total (value above the totals is not schedule-protected); a fixed full address (continuations must keep the same stake credential).
+- A validator that composes with vesting must not require "exactly one output at the vesting script" in the transaction. Match the expected output by address and datum instead (ARCHITECTURE §1.1 of the library).
+- Spec: `~/src/contracts-library/docs/vesting/spec.md`. Composability rules: `docs/ARCHITECTURE.md` §1.1.
 
 ## Components
 

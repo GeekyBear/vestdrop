@@ -21,5 +21,9 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
+- [`reward-allocation.md`](reward-allocation.md): vested reward campaigns.
+  Allocations per beneficiary that turn into ContractsLibrary linear vesting
+  streams when claimed.
 - [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+  generated project. It is still in the code and will be removed when
+  `reward_allocation` replaces it.
