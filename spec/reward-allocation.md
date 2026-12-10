@@ -103,7 +103,10 @@ script), and `hi` the upper bound of the validity range.
     `vesting_duration` and `recovery_grace` taken from the allocation datum;
   - `hi <= s <= claim_deadline`;
   - `lovelace_of(o.value) >= amount`;
-  - `o.reference_script == None`.
+  - `o.reference_script == None`;
+  - no transaction input has both `o.address` and `o.datum` (the output is
+    not, and cannot be counted as, the `linear_vesting` continuation of a
+    stream spent in the same transaction).
 
 Nothing else is constrained: no total input/output counts, no other outputs,
 no fees, no change.
@@ -190,7 +193,14 @@ against the stream UTxO, exactly as in ContractsLibrary.
 5. **No double satisfaction.** A claim spends one allocation, so one stream
    output cannot be counted for two allocations (A2). Two allocations at
    different stake addresses of this script do not escape the rule, because
-   it counts by payment credential.
+   it counts by payment credential. Nor can the stream output double as the
+   continuation of a vesting stream spent in the same transaction (last
+   clause of A5): otherwise a beneficiary holding a not-yet-started stream
+   with the same datum (same funder, amount, duration, grace and start) could
+   spend it next to the allocation, recreate it once, and take the
+   allocation's `amount` at once. The clause is conservative: it also rejects
+   a claim whose stream is identical to a spent one even when a separate
+   output is provided for each.
 6. **Claims stop at the deadline, reclaims start after it.** A claim needs
    `hi <= claim_deadline` (A3); a reclaim needs `lower bound > claim_deadline`
    (B2). No transaction can do both on the same allocation.
@@ -223,6 +233,12 @@ against the stream UTxO, exactly as in ContractsLibrary.
 - **Script authorizers.** A script credential is satisfied by the presence
   of a withdrawal for it (see `contracts_library/authorization`). That
   script must check the transaction it approves.
+- **Other validators requiring a vesting output.** A5 excludes only the
+  `linear_vesting` continuation case. A third-party validator that also
+  accepts "some output at the vesting address with datum X and at least
+  `amount`", without tagging it, could be satisfied by the same output as a
+  claim. Such a validator must not share a transaction with a claim whose
+  promised stream equals its own requirement.
 - **Time.** On-chain time is read from the validity range only. The ledger
   guarantees inclusion happens within it.
 

@@ -449,6 +449,35 @@ fn builtin_constr(fields: List<Data>) -> Data {
   builtin.constr_data(0, fields)
 }
 
+test claim_output_reused_as_vesting_continuation() fail {
+  // Double satisfaction with linear_vesting: an existing, not yet started
+  // stream with the very datum this allocation promises is spent in the same
+  // tx, and its single continuation is also offered as the A5 stream. The
+  // allocation's amount would leave unvested.
+  let d = allocation()
+  let existing = Input { output_reference: ref(7), output: stream_output(d, hi) }
+  let tx = Transaction {
+    ..ok_claim_tx(),
+    inputs: [allocation_input(0, d), existing],
+    outputs: [stream_output(d, hi)],
+  }
+  run(Claim, tx)
+}
+
+test claim_second_identical_stream_next_to_spent_one() fail {
+  // Same setup, plus a second output with the same datum. Conservative by
+  // design: no output whose datum matches a spent stream counts for A5, even
+  // if there are enough of them. Such a claim must wait or use another start.
+  let d = allocation()
+  let existing = Input { output_reference: ref(7), output: stream_output(d, hi) }
+  let tx = Transaction {
+    ..ok_claim_tx(),
+    inputs: [allocation_input(0, d), existing],
+    outputs: [stream_output(d, hi), stream_output(d, hi)],
+  }
+  run(Claim, tx)
+}
+
 // ---------------------------------------------------- claim: composability --
 
 test claim_ok_next_to_other_stream_output() {
@@ -525,6 +554,33 @@ test reclaim_input_with_foreign_datum() fail {
     ],
   }
   run(Reclaim, tx)
+}
+
+test reclaim_input_with_datum_hash() fail {
+  // Current rule: an allocation locked with a datum hash cannot be spent at
+  // all, not even reclaimed by its funder (the Fund builder must use inline).
+  let input = allocation_input(0, allocation())
+  let tx = Transaction {
+    ..reclaim_tx(allocation()),
+    inputs: [
+      Input {
+        ..input,
+        output: Output {
+          ..input.output,
+          datum: DatumHash(
+            #"0000000000000000000000000000000000000000000000000000000000000000",
+          ),
+        },
+      },
+    ],
+  }
+  reward_allocation.reward_allocation.spend(
+    vesting_hash,
+    Some(allocation()),
+    Reclaim,
+    own_ref(),
+    tx,
+  )
 }
 
 // ---------------------------------------------------------- reclaim: happy --

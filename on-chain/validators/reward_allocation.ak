@@ -98,8 +98,9 @@ fn claim(
   expect d.vesting_duration > 0
   expect d.recovery_grace > 0
 
-  // A5: some output is exactly the promised stream. Other outputs, including
-  // other vesting streams, are ignored (composability).
+  // A5: some output is exactly the promised stream and is not the
+  // continuation of a stream spent in this transaction. Other outputs,
+  // including other vesting streams, are ignored (composability).
   let stream_address = Address {
     payment_credential: Script(vesting_script),
     stake_credential: None,
@@ -112,7 +113,22 @@ fn claim(
         o.reference_script == None,
         lovelace_of(o.value) >= d.amount,
         is_promised_stream(o, d, hi),
+        !continues_spent_stream(o, self.inputs),
       }
+    },
+  )
+}
+
+/// Some input spends a stream with the output's address and datum. Such an
+/// output may be (or be counted as) that stream's `linear_vesting`
+/// continuation, so it cannot also be the allocation's stream: otherwise one
+/// output would satisfy both validators and the allocation's `amount` would
+/// leave unvested (double satisfaction).
+fn continues_spent_stream(o: Output, inputs: List<Input>) -> Bool {
+  list.any(
+    inputs,
+    fn(i: Input) {
+      i.output.address == o.address && i.output.datum == o.datum
     },
   )
 }
