@@ -512,6 +512,15 @@ export async function chainNow(
   return Math.min(wallNow, tipMs);
 }
 
+/**
+ * A safe `lagMs` for lower bounds on a public network. The tip `chainNow`
+ * reads comes from the indexer, which can be ahead of the node that takes
+ * submissions: on preview, Demeter's was seen 6 s ahead, and a vesting Claim
+ * with its lower bound at the indexer's tip was refused
+ * (OutsideValidityIntervalUTxO). A local devnet needs none.
+ */
+export const PUBLIC_NETWORK_LAG_MS = 30_000;
+
 export interface RewardAllocationContractInput {
   /** Give a MeshWallet the same provider object (see contract.ts). */
   provider: AllocationProvider;
@@ -612,16 +621,20 @@ export class RewardAllocationContract {
     return { tx, stream: streamDatumFor(datum, until) };
   };
 
-  /** Recover expired allocations of one funder. */
+  /**
+   * Recover expired allocations of one funder. Refused until `now` (default:
+   * the chain tip's time, see `chainNow`) minus `lagMs` (default 0) is past
+   * every `claimDeadline`.
+   */
   reclaim = async (
     allocationUtxos: UTxO[],
-    options: { now?: number; authorizer?: ScriptAuthorizer } = {},
+    options: { now?: number; lagMs?: number; authorizer?: ScriptAuthorizer } = {},
   ): Promise<BuiltTx> => {
     const allocations = allocationUtxos.map((utxo) => ({
       utxo,
       datum: allocationDatumOf(utxo),
     }));
-    const now = options.now ?? (await chainNow(this.provider));
+    const now = (options.now ?? (await chainNow(this.provider))) - (options.lagMs ?? 0);
     // `from: deadline + 1` rounds up to a slot start, which must not be
     // after the chain tip.
     const currentSlotStart = this.slotStart(now);

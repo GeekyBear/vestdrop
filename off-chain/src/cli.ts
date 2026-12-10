@@ -1,6 +1,6 @@
 import { ADA } from "@contracts-library/meshjs";
 
-import { keyCredentialOf, vestingDatumOf } from "./allocation.js";
+import { keyCredentialOf, PUBLIC_NETWORK_LAG_MS, vestingDatumOf } from "./allocation.js";
 import { bundledBlueprint, findValidator, hasBundledBlueprint } from "./blueprint.js";
 import { createRewardAllocationFromEnv, loadEnv, topupOnDevnet } from "./node.js";
 
@@ -40,7 +40,9 @@ async function connect() {
       console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet; wait a few seconds.`);
     }
   }
-  return { ...ctx, address };
+  // Lower bounds trail the tip on a public network (see PUBLIC_NETWORK_LAG_MS).
+  const lagMs = env.provider.kind === "yaci" ? 0 : PUBLIC_NETWORK_LAG_MS;
+  return { ...ctx, address, lagMs };
 }
 
 async function submit(built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }) {
@@ -122,10 +124,10 @@ async function claim(args: string[]): Promise<void> {
 async function vest(args: string[]): Promise<void> {
   const [streamTx] = args;
   if (!streamTx) throw new Error("usage: vest <stream-tx>");
-  const { contract } = await connect();
+  const { contract, lagMs } = await connect();
   const stream = await contract.streamOf(streamTx);
   if (!stream) throw new Error(`No stream output in tx ${streamTx}`);
-  const txHash = await submit(await contract.claimStream(stream));
+  const txHash = await submit(await contract.claimStream(stream, { lagMs }));
   console.log(`Vested funds withdrawn. tx: ${txHash}`);
   // What is left is locked again in this transaction's output, unless the
   // stream is fully vested. Computed from the datum: on a public network the
@@ -139,21 +141,21 @@ async function vest(args: string[]): Promise<void> {
 async function cancel(args: string[]): Promise<void> {
   const [streamTx] = args;
   if (!streamTx) throw new Error("usage: cancel <stream-tx>");
-  const { contract } = await connect();
+  const { contract, lagMs } = await connect();
   const stream = await contract.streamOf(streamTx);
   if (!stream) throw new Error(`No stream output in tx ${streamTx}`);
   const datum = vestingDatumOf(stream);
   console.log(`Recovering stream (recovery time ${new Date(datum.recoveryTime).toISOString()}) ...`);
-  console.log(`Stream cancelled. tx: ${await submit(await contract.cancelStream(stream))}`);
+  console.log(`Stream cancelled. tx: ${await submit(await contract.cancelStream(stream, { lagMs }))}`);
 }
 
 async function reclaim(args: string[]): Promise<void> {
   const [fundTx] = args;
   if (!fundTx) throw new Error("usage: reclaim <fund-tx>");
-  const { contract } = await connect();
+  const { contract, lagMs } = await connect();
   const allocations = await contract.allocationsOf(fundTx);
   if (allocations.length === 0) throw new Error(`No unspent allocation from tx ${fundTx}`);
-  const txHash = await submit(await contract.reclaim(allocations));
+  const txHash = await submit(await contract.reclaim(allocations, { lagMs }));
   console.log(`${allocations.length} allocation(s) reclaimed. tx: ${txHash}`);
 }
 
