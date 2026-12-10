@@ -9,6 +9,7 @@ import {
   type InstalledWallet,
   installedWallets,
   LOWER_BOUND_LAG_MS,
+  lowerBoundNow,
   NETWORK,
   type Session,
   signAndSubmit,
@@ -65,10 +66,13 @@ function useNow(intervalMs: number): number {
 
 export function App() {
   const now = useNow(5_000);
-  // Lower-bound actions are offered by this time, not `now` (see ACTION_MARGIN_MS).
-  const settled = now - ACTION_MARGIN_MS;
   const [wallets, setWallets] = useState<InstalledWallet[]>([]);
   const [session, setSession] = useState<Session | null>(null);
+  // Lower-bound actions (Withdraw, Recover, Reclaim) are offered by the lower
+  // bound a transaction would get now, read from the chain tip; until it is
+  // read, by the wall clock minus a margin (see ACTION_MARGIN_MS).
+  const [lowerBound, setLowerBound] = useState<number | null>(null);
+  const settled = lowerBound ?? now - ACTION_MARGIN_MS;
   const [connecting, setConnecting] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("receive");
@@ -110,6 +114,23 @@ export function App() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let live = true;
+    const read = () =>
+      lowerBoundNow(session).then(
+        (t) => live && setLowerBound(t),
+        () => undefined, // keep the last value (or the wall-clock fallback)
+      );
+    void read();
+    const id = setInterval(read, 10_000);
+    return () => {
+      live = false;
+      clearInterval(id);
+      setLowerBound(null);
+    };
+  }, [session]);
 
   useEffect(() => {
     if (!session) return;
@@ -364,7 +385,9 @@ export function App() {
                           >
                             {busy === refOf(s.utxo)
                               ? "Signing…"
-                              : `Withdraw ~${formatValue(p.claimable)}`}
+                              : now > s.datum.startTime && settled <= s.datum.startTime
+                                ? "Waiting for the chain to reach the start…"
+                                : `Withdraw ~${formatValue(p.claimable)}`}
                           </button>
                         )}
                       </StreamCard>

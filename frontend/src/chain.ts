@@ -4,6 +4,7 @@
 import { Address, deserializeValue, fromValue } from "@meshsdk/core-cst";
 import { BlockfrostProvider, type UTxO } from "@meshsdk/core";
 import {
+  chainNow,
   type Credential,
   hasBundledBlueprint,
   keyCredentialOf,
@@ -20,12 +21,23 @@ export const NETWORK_ID = NETWORK === "mainnet" ? 1 : 0;
 export const LOWER_BOUND_LAG_MS = PUBLIC_NETWORK_LAG_MS;
 
 /**
- * Actions whose lower bound must be past a datum time (Withdraw after
- * `startTime`, Recover after `recoveryTime`, Reclaim after `claimDeadline`)
- * are offered this long after it by the wall clock: the tip trails the clock
- * (up to a minute on preview) and the lower bound trails the tip.
+ * Before the first tip is read, actions whose lower bound must be past a datum
+ * time (Withdraw after `startTime`, Recover after `recoveryTime`, Reclaim
+ * after `claimDeadline`) are offered this long after it by the wall clock: the
+ * tip trails the clock (a minute or more on preprod) and the lower bound
+ * trails the tip. Also the estimate shown for when such an action opens.
  */
 export const ACTION_MARGIN_MS = 90_000;
+
+/**
+ * The lower bound a transaction built now would get: the chain tip (capped at
+ * the wall clock) minus LOWER_BOUND_LAG_MS, exactly what `claimStream`,
+ * `cancelStream` and `reclaim` use. An action is offered once this is past its
+ * datum time, so a click is never refused because the tip lags the clock.
+ */
+export async function lowerBoundNow(s: Session): Promise<number> {
+  return (await chainNow(s.provider)) - LOWER_BOUND_LAG_MS;
+}
 
 export const explorerTx = (hash: string): string =>
   `https://${NETWORK === "mainnet" ? "" : `${NETWORK}.`}cardanoscan.io/transaction/${hash}`;

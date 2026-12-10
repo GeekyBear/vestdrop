@@ -145,7 +145,7 @@ need no provider key.
 
 | File | Committed | Holds |
 |---|---|---|
-| `.env` | yes | `CARDANO_NETWORK` (`preprod`) and the local connection keys (`INDEXER_URL`, …), blank unless a devnet is running. Never edited by hand except for the network. |
+| `.env` | yes (template: `.env.example`) | `CARDANO_NETWORK` (`preprod`) and the local connection keys (`INDEXER_URL`, …), blank unless a devnet is running. Never edited by hand except for the network. |
 | `off-chain/.env.local` | no (template: `off-chain/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` for the network, `MNEMONIC` of the signing wallet. |
 | `frontend/.env.local` | no (template: `frontend/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY`, used only by the Vite proxy. |
 
@@ -230,10 +230,11 @@ funds must match it. When
 - **The frontend supports key credentials only.** Script funders and
   beneficiaries (multisig, DAO) work on-chain and in the library, not in the
   UI.
-- **Withdraw can be refused right after a stream starts.** The dApp enables
-  Withdraw by the wall clock, but a transaction's lower bound must not pass
-  the chain tip, which on preprod can trail the clock by a minute or more.
-  An early click fails with a clear message and works on retry.
+- **Withdraw, Reclaim and Recover open a little late.** A transaction's
+  lower bound must not pass the chain tip, which on preprod can trail the
+  clock by a minute or more. The dApp offers these actions only once the tip
+  (minus a 30 s margin) is past the stream start, deadline or recovery time,
+  so they open up to a couple of minutes after the time shown.
 - **No external audit yet.** See [`SECURITY.md`](SECURITY.md).
 
 
