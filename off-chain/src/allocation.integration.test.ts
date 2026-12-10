@@ -157,9 +157,15 @@ type Party = { wallet: MeshWallet; address: string; contract: RewardAllocationCo
           })
         : p,
     );
-    await expect(
-      new TxBuilder({ network, provider }).build(backdated, { payer: beneficiary.wallet }),
-    ).rejects.toThrow();
+    const rejection = await new TxBuilder({ network, provider })
+      .build(backdated, { payer: beneficiary.wallet })
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+    expect(rejection, "a backdated stream must not build").toBeDefined();
+    // The failure must come from evaluating the validator, not from anything else.
+    expect(String((rejection as Error)?.message ?? rejection)).toMatch(/script|evaluat|redeemer|validator/i);
 
     // Claim: the stream starts at the transaction's upper bound.
     const { tx: claimTx, stream } = await beneficiary.contract.claim(allocation!, { ttlMs: 15_000 });

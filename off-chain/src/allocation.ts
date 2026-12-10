@@ -580,13 +580,19 @@ export class RewardAllocationContract {
     );
   };
 
-  /** The allocation outputs of a Fund transaction. */
+  /** The unspent allocation outputs created by transaction `txHash`. */
   allocationsOf = async (txHash: string): Promise<UTxO[]> => {
-    const utxos = await this.provider.fetchUTxOs(txHash);
-    return utxos.filter((u) => u.output.address === this.allocationAddress);
+    const utxos = await this.provider.fetchAddressUTxOs(this.allocationAddress);
+    return utxos
+      .filter((u) => u.input.txHash === txHash)
+      .sort((a, b) => a.input.outputIndex - b.input.outputIndex);
   };
 
-  /** The stream output of a Claim transaction. */
+  /**
+   * The stream output of a Claim (or vesting Claim) transaction. It may have
+   * been spent since: the vesting address is shared by every stream, so it is
+   * read from the transaction, not from the address.
+   */
   streamOf = async (txHash: string): Promise<UTxO | undefined> => {
     const utxos = await this.provider.fetchUTxOs(txHash);
     return utxos.find((u) => u.output.address === this.streamAddress);

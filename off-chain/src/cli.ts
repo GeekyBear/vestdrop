@@ -1,124 +1,174 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
-import { createGiftCardContractFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+import { ADA } from "@contracts-library/meshjs";
 
-// Runnable entry point for `just dev` / `npm start` and the `create` / `redeem`
-// commands. It submits real transactions when the blueprint is bundled and the
-// required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
+import { keyCredentialOf, vestingDatumOf } from "./allocation.js";
+import { bundledBlueprint, findValidator, hasBundledBlueprint } from "./blueprint.js";
+import { createRewardAllocationFromEnv, loadEnv, topupOnDevnet } from "./node.js";
+
+// Runnable entry point for `just dev` / `npm start` and the transaction
+// commands. Submits to the local devnet when INDEXER_URL is set in ../.env,
+// else to Demeter. The acting wallet is MNEMONIC (off-chain/.env.local or the
+// environment): run `fund`/`cancel`/`reclaim` as the funder and
+// `claim`/`vest` as the beneficiary, e.g. `MNEMONIC="..." just claim <tx>`.
 //
-//   npm start                       # status: blueprint + env readiness
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
+//   npx tsx src/cli.ts                         # status + this wallet's address
+//   npx tsx src/cli.ts fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]
+//   npx tsx src/cli.ts claim <fund-tx> [output-index]
+//   npx tsx src/cli.ts vest <stream-tx>        # vesting Claim (beneficiary)
+//   npx tsx src/cli.ts cancel <stream-tx>      # vesting Cancel (funder)
+//   npx tsx src/cli.ts reclaim <fund-tx>       # expired allocations (funder)
 
-function printStatus(): void {
-  if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
-  }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (env.ok) {
-    console.log("Environment ready.");
-    console.log("Run a transaction:");
-    console.log("  npx tsx src/cli.ts create <tokenName> <lovelace>");
-    console.log("  npx tsx src/cli.ts redeem <createTxHash>");
-  } else {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-  }
-}
+const MINUTE = 60_000;
 
 function requireEnv() {
   if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
+    throw new Error("No blueprint bundled. Build on-chain first: just -f ../on-chain/Justfile build");
   }
   const env = loadEnv();
   if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
+    throw new Error(`Missing required configuration: ${env.missing.join(", ")}. See .env.example.`);
   }
   return env.env;
 }
 
-async function create(tokenName: string, lovelace: string): Promise<void> {
+/** Contract + wallet for MNEMONIC; on a devnet, an empty wallet is funded. */
+async function connect() {
   const env = requireEnv();
-  const { contract, wallet, provider } = await createGiftCardContractFromEnv({ env });
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Once it is confirmed on chain, redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
+  const ctx = await createRewardAllocationFromEnv({ env });
+  const address = await ctx.wallet.getChangeAddress();
+  if ((await ctx.wallet.getUtxos()).length === 0) {
+    if (await topupOnDevnet(ctx.provider, address, "10000")) {
+      console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet; wait a few seconds.`);
+    }
+  }
+  return { ...ctx, address };
 }
 
-async function redeem(createTxHash: string): Promise<void> {
-  const env = requireEnv();
-  const { contract } = await createGiftCardContractFromEnv({ env });
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
-  }
-
-  const built = await contract.redeemGiftCard(giftCardUtxo);
+async function submit(built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }) {
   await built.sign();
   await built.submit();
-  const { txHash } = built;
-
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
+  return built.txHash;
 }
 
-async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+const int = (value: string | undefined, name: string, fallback?: number): number => {
+  if (value === undefined && fallback !== undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
+  return n;
+};
 
-  switch (command) {
-    case undefined:
-    case "status":
-      printStatus();
-      break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
-      }
-      await create(args[0]!, args[1]!);
-      break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
-      break;
-    default:
-      throw new Error(`Unknown command "${command}". Use: status | create | redeem`);
+async function status(): Promise<void> {
+  if (!hasBundledBlueprint()) {
+    console.log("No blueprint bundled. Build the on-chain component first:");
+    console.log("  just -f ../on-chain/Justfile build");
+    return;
   }
+  const code = findValidator(bundledBlueprint!, "reward_allocation.spend");
+  console.log(`Bundled reward_allocation: ${code.length} hex chars`);
+  const env = loadEnv();
+  if (!env.ok) {
+    console.log("To submit transactions, set (see .env.example):");
+    for (const key of env.missing) console.log(`  - ${key}`);
+    return;
+  }
+  const { contract, wallet } = await createRewardAllocationFromEnv({ env: env.env });
+  console.log(`Wallet:             ${await wallet.getChangeAddress()}`);
+  console.log(`Allocation address: ${contract.allocationAddress}`);
+  console.log(`Stream address:     ${contract.streamAddress}`);
+}
+
+async function fund(args: string[]): Promise<void> {
+  const [beneficiaryAddress, lovelace, deadlineMin, vestingMin, graceMin] = args;
+  if (!beneficiaryAddress || !lovelace || !deadlineMin) {
+    throw new Error("usage: fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]");
+  }
+  const { contract, address } = await connect();
+  const now = Date.now();
+  const built = await contract.fund([
+    {
+      campaignId: Buffer.from("vestdrop-cli").toString("hex"),
+      funder: keyCredentialOf(address),
+      beneficiary: keyCredentialOf(beneficiaryAddress),
+      amount: BigInt(lovelace),
+      vestingDuration: int(vestingMin, "vesting-min", 60) * MINUTE,
+      recoveryGrace: int(graceMin, "grace-min", 24 * 60) * MINUTE,
+      claimDeadline: now + int(deadlineMin, "deadline-min") * MINUTE,
+    },
+  ]);
+  const txHash = await submit(built);
+  console.log(`Allocation of ${Number(BigInt(lovelace)) / Number(ADA)} ADA funded.`);
+  console.log(`  tx: ${txHash}`);
+  console.log(`The beneficiary claims it with: claim ${txHash}`);
+}
+
+async function claim(args: string[]): Promise<void> {
+  const [fundTx, index] = args;
+  if (!fundTx) throw new Error("usage: claim <fund-tx> [output-index]");
+  const { contract } = await connect();
+  const allocations = await contract.allocationsOf(fundTx);
+  const allocation =
+    index === undefined
+      ? allocations[0]
+      : allocations.find((u) => u.input.outputIndex === Number(index));
+  if (!allocation) throw new Error(`No unspent allocation from tx ${fundTx}`);
+  const { tx, stream } = await contract.claim(allocation);
+  const txHash = await submit(tx);
+  console.log("Allocation claimed into a vesting stream.");
+  console.log(`  tx:     ${txHash}`);
+  console.log(`  vests:  ${new Date(stream.startTime).toISOString()} → ${new Date(stream.endTime).toISOString()}`);
+  console.log(`  funder may cancel after ${new Date(stream.recoveryTime).toISOString()}`);
+  console.log(`Withdraw what has vested with: vest ${txHash}`);
+}
+
+async function vest(args: string[]): Promise<void> {
+  const [streamTx] = args;
+  if (!streamTx) throw new Error("usage: vest <stream-tx>");
+  const { contract } = await connect();
+  const stream = await contract.streamOf(streamTx);
+  if (!stream) throw new Error(`No stream output in tx ${streamTx}`);
+  const txHash = await submit(await contract.claimStream(stream));
+  const rest = await contract.streamOf(txHash);
+  console.log(`Vested funds withdrawn. tx: ${txHash}`);
+  if (rest) {
+    console.log(`Still locked: ${rest.output.amount.find((a) => a.unit === "lovelace")?.quantity} lovelace.`);
+    console.log(`Next time: vest ${txHash}`);
+  }
+}
+
+async function cancel(args: string[]): Promise<void> {
+  const [streamTx] = args;
+  if (!streamTx) throw new Error("usage: cancel <stream-tx>");
+  const { contract } = await connect();
+  const stream = await contract.streamOf(streamTx);
+  if (!stream) throw new Error(`No stream output in tx ${streamTx}`);
+  const datum = vestingDatumOf(stream);
+  console.log(`Recovering stream (recovery time ${new Date(datum.recoveryTime).toISOString()}) ...`);
+  console.log(`Stream cancelled. tx: ${await submit(await contract.cancelStream(stream))}`);
+}
+
+async function reclaim(args: string[]): Promise<void> {
+  const [fundTx] = args;
+  if (!fundTx) throw new Error("usage: reclaim <fund-tx>");
+  const { contract } = await connect();
+  const allocations = await contract.allocationsOf(fundTx);
+  if (allocations.length === 0) throw new Error(`No unspent allocation from tx ${fundTx}`);
+  const txHash = await submit(await contract.reclaim(allocations));
+  console.log(`${allocations.length} allocation(s) reclaimed. tx: ${txHash}`);
+}
+
+const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
+  status: () => status(),
+  fund,
+  claim,
+  vest,
+  cancel,
+  reclaim,
+};
+
+async function main(): Promise<void> {
+  const [command = "status", ...args] = process.argv.slice(2);
+  const run = COMMANDS[command];
+  if (!run) throw new Error(`Unknown command "${command}". Use: ${Object.keys(COMMANDS).join(" | ")}`);
+  await run(args);
 }
 
 main().catch((err) => {

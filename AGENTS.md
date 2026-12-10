@@ -66,7 +66,7 @@ just -f <dir>/Justfile dev        # run its dev/watch/devnet mode (only where it
 | `just -f devnet/Justfile dev` | Writes `INDEXER_URL`, `INDEXER_PORT`, `YACI_ADMIN_URL` into `.env` and runs the devnet in the foreground. |
 | `just -f devnet/Justfile clean` | Stops a running devnet (via `~/.yaci-cli/yaci-cli.pid`, then `pkill -f ~/.yaci-cli/`) and blanks the devnet keys in `.env`. |
 | `just -f off-chain/Justfile dev` | Prints the loaded blueprint and whether the env is ready to submit. |
-| `just -f off-chain/Justfile create <token> <lovelace>` / `redeem <txhash>` | Gift-card example transactions (devnet if `INDEXER_URL` is set, else Demeter). |
+| `just -f off-chain/Justfile fund <beneficiary-addr> <lovelace> <deadline-min> [vesting-min] [grace-min]` / `claim <fund-tx>` / `vest <stream-tx>` / `cancel <stream-tx>` / `reclaim <fund-tx>` | Reward-allocation transactions (devnet if `INDEXER_URL` is set, else Demeter). See `off-chain/src/cli.ts`. |
 | `aiken check -m <pattern>` (in `on-chain/`) | Run only matching tests. `aiken check --seed <n>` reproduces a property-test failure. |
 
 ## Network
@@ -76,8 +76,9 @@ just -f <dir>/Justfile dev        # run its dev/watch/devnet mode (only where it
 ## On-chain test conventions (Aiken v1.1.24, stdlib v4.0.0)
 
 - Build a mock transaction by record update over `cardano/transaction.placeholder`: `Transaction { ..placeholder, inputs: [...], outputs: [...], extra_signatories: [...], validity_range: interval.between(lo, hi) }`. Fields left out stay empty; `validity_range` defaults to `everything`.
-- Build `Input` / `Output` / `OutputReference` by hand (see `on-chain/lib/helpers.ak`); script addresses via `address.from_script(hash)`, key addresses via `address.from_verification_key(vkh)`, inline datums via `InlineDatum(d)`.
-- Call a handler as a function: `my_validator.spend(params..., datum: Option<T>, redeemer, own_ref, tx)`, `my_validator.mint(params..., redeemer, policy_id, tx)`.
+- Build `Input` / `Output` / `OutputReference` by hand (see the fixtures in `on-chain/validators/reward_allocation.test.ak`); script addresses via `address.from_script(hash)`, key addresses via `address.from_verification_key(vkh)`, inline datums via `InlineDatum(d)`.
+- Call a handler as a function: `my_validator.spend(params..., datum: Option<T>, redeemer, own_ref, tx)`, `my_validator.mint(params..., redeemer, policy_id, tx)`. From a separate test module (`<name>.test.ak`), qualify it: `use reward_allocation` then `reward_allocation.reward_allocation.spend(...)`; a validator cannot be imported unqualified.
+- Property tests: `test name(x via fuzzer()) { ... }` with `aiken/fuzz`; the `via` argument must be a plain call, so wrap computed ranges in a named `fn ... -> Fuzzer<Int>`. A `fail` property must fail for every sample.
 - `test name() { ... }` must return `True`; `test name() fail { ... }` passes only if the body fails (`expect` mismatch, `fail`, or `False`). Use `fail` tests for must-reject cases.
 - Times are POSIX milliseconds. "X has not passed yet" is checked against the validity range's **upper** bound; "X has passed" against its **lower** bound.
 
@@ -111,9 +112,15 @@ A local throwaway chain for development and integration tests. Its `dev` is a **
 
 `spec/` holds the protocol's specification as plain Markdown: actors, assets, validators, transactions and invariants. It is the statement of intent the code is reviewed against. **Read the relevant spec before changing a validator or transaction, and update it in the same change.** If the code and the spec disagree, flag it rather than silently picking one.
 
-## The worked example
+## The protocol: vested reward campaigns
 
-Every generated project ships the **same** worked example — a **gift card**: a one-shot minting policy that mints a unique token gated by a specific UTxO, plus a `redeem` validator that releases a locked gift when the token is burned. On- and off-chain sides share the same parameter ABI through the blueprint, which is why the project builds and its tests pass out of the box. Use it as the template for real logic; replace it, don't accrete around it. Its human-readable specification, when present, is under [`spec/`](spec/).
+The cardano-init gift-card example has been replaced. The protocol is specified in [`spec/reward-allocation.md`](spec/reward-allocation.md):
+
+- **On-chain**: `on-chain/validators/reward_allocation.ak` (parameter `vesting_script`, the `linear_vesting` hash) and the verbatim `linear_vesting.ak`. Tests in `reward_allocation.test.ak`: one reject case per rule (A1–A5, B1–B2), property tests, and a shared CBOR vector.
+- **Off-chain**: `off-chain/src/allocation.ts` (`fundParts`, `claimAllocationParts`, `reclaimParts`, `RewardAllocationContract`), blueprint helpers in `src/blueprint.ts`, wiring from `.env` in `src/node.ts`, CLI in `src/cli.ts`.
+- **Claim timing**: the claim's upper bound is rounded down to a slot start (`slotStart`) and the stream's `start_time` is set to exactly that value (A5 requires `hi <= s`). Never derive `s` from wall-clock time.
+- **Shared vector**: `VECTOR_ALLOCATION_CBOR` / `VECTOR_STREAM_CBOR` in `off-chain/src/allocation.test.ts` and `vector_*_cbor` in the Aiken tests must stay identical; change both together.
+- **Devnet**: `off-chain/src/allocation.integration.test.ts` runs Fund → Claim → vesting Claim → Cancel and Fund → Reclaim (~80 s). Faucet top-ups collide when test files run in parallel; the test retries them.
 
 ## Cardano knowledge: use cardano-dev-skills
 

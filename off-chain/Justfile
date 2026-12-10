@@ -1,4 +1,4 @@
-# Off-chain component (MeshJS) — GiftCard
+# Off-chain component (MeshJS) — reward allocation
 # Part of vestdrop
 #
 # @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
@@ -27,16 +27,30 @@ test: _install
 dev: _install
     npm run start
 
-# Create a gift card: mint a token and lock <lovelace> at the script address.
-# Submits to the local devnet if one is running (INDEXER_URL in ../.env), else
-# to Demeter (needs DEMETER_API_KEY). Needs MNEMONIC either way — see
-# .env.example.
-create token lovelace: _install
-    npx tsx src/cli.ts create {{token}} {{lovelace}}
+# Reward-allocation transactions. Submit to the local devnet if one is running
+# (INDEXER_URL in ../.env), else to Demeter (needs DEMETER_API_KEY). The acting
+# wallet is MNEMONIC (see .env.example): the funder for fund/cancel/reclaim,
+# the beneficiary for claim/vest, e.g. `MNEMONIC="..." just claim <tx>`.
 
-# Redeem the gift card produced by the create transaction <txhash>.
-redeem txhash: _install
-    npx tsx src/cli.ts redeem {{txhash}}
+# Lock one allocation for <beneficiary> (address), claimable for <deadline-min>.
+fund beneficiary lovelace deadline_min vesting_min="60" grace_min="1440": _install
+    npx tsx src/cli.ts fund {{beneficiary}} {{lovelace}} {{deadline_min}} {{vesting_min}} {{grace_min}}
+
+# Turn the allocation of <fund_tx> into a vesting stream (beneficiary).
+claim fund_tx: _install
+    npx tsx src/cli.ts claim {{fund_tx}}
+
+# Withdraw what has vested from the stream created by <stream_tx> (beneficiary).
+vest stream_tx: _install
+    npx tsx src/cli.ts vest {{stream_tx}}
+
+# Recover a stream after its recovery time (funder).
+cancel stream_tx: _install
+    npx tsx src/cli.ts cancel {{stream_tx}}
+
+# Recover the unclaimed allocations of <fund_tx> after the deadline (funder).
+reclaim fund_tx: _install
+    npx tsx src/cli.ts reclaim {{fund_tx}}
 
 clean:
     @rm -rf node_modules dist

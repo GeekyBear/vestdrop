@@ -1,10 +1,9 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// Library entry point: the framework-agnostic core, importable from a backend
+// or a frontend:
 //
-//   import { GiftCardContract, getGiftCardValidators } from "vestdrop-off-chain";
+//   import { RewardAllocationContract, fundParts } from "vestdrop-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables) live behind the "vestdrop-off-chain/node"
-// subpath so they never reach a browser bundle.
-export * from "./contract.js";
+// Node-only helpers (environment, wallet from a mnemonic) live behind the
+// "vestdrop-off-chain/node" subpath so they never reach a browser bundle.
 export * from "./allocation.js";
+export * from "./blueprint.js";
