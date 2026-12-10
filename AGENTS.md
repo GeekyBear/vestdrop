@@ -35,6 +35,7 @@ vestdrop/
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 ├── docs/design/                # Design drafts (not compiled; not part of any build)
+├── SECURITY.md                 # Security model (what the validators enforce and assume)
 └── README.md
 ```
 
