@@ -13,6 +13,7 @@ beneficiary chooses when to claim, but the reward always vests.
 
 - Specification: [`spec/reward-allocation.md`](spec/reward-allocation.md)
 - Security model: [`SECURITY.md`](SECURITY.md)
+- Pitch: [`docs/pitch.pdf`](docs/pitch.pdf) (source: [`docs/pitch.md`](docs/pitch.md))
 - Deployed on **preprod** (see [Deployment](#deployment-preprod))
 
 ## Team
@@ -57,7 +58,7 @@ vestdrop/
 ├── devnet/        Yaci DevKit local chain for end-to-end tests
 ├── blueprint/     CIP-57 blueprint (plutus.json, written by the on-chain build)
 ├── spec/          Protocol specification
-├── docs/design/   The first design draft of the validator (not compiled)
+├── docs/          Pitch (pitch.pdf, pitch.md) and the first design draft of the validator (docs/design/, not compiled)
 └── deployed.json  Preprod deployment record
 ```
 
