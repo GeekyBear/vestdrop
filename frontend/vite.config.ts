@@ -16,10 +16,10 @@ type Network = (typeof NETWORKS)[number];
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, "..", ""), ...loadEnv(mode, ".", ""), ...process.env };
-  const requested = (env.CARDANO_NETWORK ?? "preview").trim();
+  const requested = (env.CARDANO_NETWORK ?? "preprod").trim();
   const network: Network = (NETWORKS as readonly string[]).includes(requested)
     ? (requested as Network)
-    : "preview";
+    : "preprod";
   const apiKey = (env.DEMETER_API_KEY ?? "").trim();
   if (!apiKey) {
     console.warn(
