@@ -76,7 +76,7 @@ the full set of conventions.
 | Aiken dependency `input-output-hk/contracts-library-aiken` v0.2.0 | ContractsLibrary: vesting types, linear schedule, `authorization.is_authorized`. |
 | npm dependency `@contracts-library/meshjs` 0.2.0 | ContractsLibrary: vesting transaction builders (`claimParts`, `cancelParts`, …). |
 | MeshJS, Aiken stdlib, Yaci DevKit, Vite, React | Third-party tools and libraries. |
-| **Everything else**: `reward_allocation` validator and its 60+ tests, the specification, the off-chain library and CLI, the deploy script, the frontend, the devnet end-to-end tests, `SECURITY.md` | **New**, written for this project. |
+| **Everything else**: `reward_allocation` validator and its 96 tests, the specification, the off-chain library and CLI, the deploy script, the frontend, the devnet end-to-end tests, `SECURITY.md` | **New**, written for this project. |
 
 ## Quick start
 
@@ -98,8 +98,12 @@ fail instead.
 The devnet tests (`off-chain/src/allocation.integration.test.ts`) cover:
 Fund → Claim → Withdraw → Recover with one allocation; a three-beneficiary
 campaign (one Fund, a claim by the wrong key refused by the node, a claim
-withdrawn in three steps, the other two reclaimed together); a
-100-allocation Fund and Reclaim; and Fund → Reclaim after the deadline.
+withdrawn in three steps, the other two reclaimed together); a token
+campaign (a token minted on the devnet, three ada + token allocations, a
+claim without the fee output refused by the script, the fee paid in both
+assets); a 100-allocation ada and a 60-allocation ada + token Fund and
+Reclaim; and Fund → Reclaim after the deadline. Every Claim is checked for
+its fee output.
 
 ### Frontend on preprod
 
@@ -141,7 +145,7 @@ need no provider key.
 
 | File | Committed | Holds |
 |---|---|---|
-| `.env` | yes | `CARDANO_NETWORK` (`preprod`) and the local connection keys (`INDEXER_URL`, …), blank unless a devnet is running. Never edited by hand except for the network. |
+| `.env` | yes (template: `.env.example`) | `CARDANO_NETWORK` (`preprod`) and the local connection keys (`INDEXER_URL`, …), blank unless a devnet is running. Never edited by hand except for the network. |
 | `off-chain/.env.local` | no (template: `off-chain/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY` for the network, `MNEMONIC` of the signing wallet. |
 | `frontend/.env.local` | no (template: `frontend/.env.example`) | `BLOCKFROST_PROJECT_ID` or `DEMETER_API_KEY`, used only by the Vite proxy. |
 
@@ -226,6 +230,11 @@ funds must match it. When
 - **The frontend supports key credentials only.** Script funders and
   beneficiaries (multisig, DAO) work on-chain and in the library, not in the
   UI.
+- **Withdraw, Reclaim and Recover open a little late.** A transaction's
+  lower bound must not pass the chain tip, which on preprod can trail the
+  clock by a minute or more. The dApp offers these actions only once the tip
+  (minus a 30 s margin) is past the stream start, deadline or recovery time,
+  so they open up to a couple of minutes after the time shown.
 - **No external audit yet.** See [`SECURITY.md`](SECURITY.md).
 
 
